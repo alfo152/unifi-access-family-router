@@ -36,15 +36,41 @@ console UniFi nell'armadio delle scale.
 ## 🧪 Cerco tester
 
 Hai un **G3 Intercom** (o Intercom) con **UniFi Access** e almeno due voci
-in rubrica? Installa il router, lascia `learn_mode: true`, chiama ogni voce
-una volta e
+in rubrica? Scegli la prova più veloce qui sotto, chiama **due volte la voce
+A e una volta la voce B** e
 [manda un resoconto](https://github.com/alfo152/unifi-access-family-router/issues/new?template=test_report.yml)
 (anche in italiano).
 
-La risposta più utile in assoluto: **ogni voce della rubrica mostra un
-`room_id` diverso nel log?** Con le impostazioni di partenza (nessun ID di
-famiglia, apertura spenta) il router scrive solo nel log: non squilla nulla
-e non apre nessuna porta. Togli token e password da quello che incolli.
+La risposta più utile in assoluto: **la stessa voce mantiene lo stesso
+`room_id`, e una voce diversa ne ha uno diverso?** La stessa domanda per i
+`door_guard_ids` (i destinatari della chiamata) è il piano B: se ogni
+famiglia ha i suoi destinatari, potrebbero bastare per distinguere le
+famiglie. Togli token e password da quello che incolli.
+
+### Prova in 2 minuti se usi già l'integrazione UniFi Access
+
+Usi già [hass-unifi-access](https://github.com/imhotep/hass-unifi-access)
+da HACS? Dalla **versione 3.0.17** il suo evento campanello mostra
+`room_id` e `guard_ids` per i citofoni: non servono né questo router né
+script.
+
+1. In HACS aggiorna **UniFi Access** alla 3.0.17 o successiva e riavvia
+   Home Assistant.
+2. Dal citofono chiama la **voce A**, poi **di nuovo la voce A**, poi la
+   **voce B**.
+3. Mentre ogni chiamata squilla, apri *Strumenti per sviluppatori → Stati*,
+   cerca `doorbell` e annota `room_id` e `guard_ids` negli attributi
+   dell'entità campanello del citofono. Spariscono quando la chiamata
+   finisce.
+4. Dicci se sono **uguali nelle due chiamate alla voce A** e **diversi per
+   la voce B**.
+
+### Add-on del router
+
+Installa l'add-on, lascia `learn_mode: true` e fai le stesse tre chiamate.
+Con le impostazioni di partenza (nessun ID di famiglia, apertura spenta) il
+router scrive solo righe `LEARN:` nel log: non squilla nulla e non apre
+nessuna porta.
 
 ### Verifica in 5 minuti senza Home Assistant
 
@@ -66,8 +92,8 @@ basta.
    Su Windows al posto di `python3` scrivi `py`. Se il computer è in
    italiano i messaggi sono già in italiano anche senza `--lang it`.
 
-3. Incolla il token quando lo chiede, dal citofono chiama una volta ogni
-   voce della rubrica, premi **Ctrl+C** e condividi il riepilogo (non
+3. Incolla il token quando lo chiede, dal citofono chiama due volte la voce
+   A e una volta la voce B, premi **Ctrl+C** e condividi il riepilogo (non
    contiene il token).
 
 ---
@@ -294,10 +320,12 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 
 - **Hardware vero**: il significato di `room_id` è dedotto dalla
   documentazione ufficiale delle API (l'endpoint *Trigger Doorbell*
-  identifica una voce della rubrica con `room_name`). La modalità
-  apprendimento mostra i valori veri: controlla sul tuo G3 Intercom che ogni
-  voce abbia il suo `room_id`. Se non è così, la regola di riserva è
-  `door_guard_ids` (i destinatari della chiamata).
+  identifica una voce della rubrica con `room_name`). Catture pubbliche da
+  un lettore G2 Pro mostrano valori come `WR-<MAC del dispositivo>-<casuale>`
+  diversi tra una chiamata e l'altra, quindi `room_id` potrebbe nascere a
+  ogni chiamata: chiamare due volte la stessa voce lo chiarisce. Se non è
+  fisso per voce, la regola di riserva è `door_guard_ids` (i destinatari
+  della chiamata).
 - **Apple Casa, squilli automatici**: homebridge-unifi-protect ≥ 8.0 fa
   squillare HomeKit a *ogni* pressione del citofono, e il suo interruttore
   `Doorbell.Mute` zittisce anche gli squilli comandati via MQTT (verificato

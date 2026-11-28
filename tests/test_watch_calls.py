@@ -68,15 +68,26 @@ class PureFunctionTests(unittest.TestCase):
     def recorder(self) -> "watch_calls.Recorder":
         return watch_calls.Recorder(out=io.StringIO())
 
-    def test_verdict_different_rooms(self) -> None:
+    def test_verdict_stable_per_entry(self) -> None:
         rec = self.recorder()
         rec.handle(ring_message(ROOM_A, "r1"))
         rec.handle(end_message("r1", 105))
+        rec.handle(ring_message(ROOM_A, "r2"))
+        rec.handle(ring_message(ROOM_B, "r3"))
+        summary = rec.summary()
+        self.assertIn("Calls seen: 3, different room_id: 2", summary)
+        self.assertIn("Result: OK", summary)
+        self.assertIn(f"END   room_id={ROOM_A}  reason=timed out (105)", rec.out.getvalue())
+
+    def test_verdict_new_room_every_call(self) -> None:
+        # every call a new room_id: either per-call ids or no repeated entry
+        rec = self.recorder()
+        rec.handle(ring_message(ROOM_A, "r1"))
         rec.handle(ring_message(ROOM_B, "r2"))
         summary = rec.summary()
         self.assertIn("Calls seen: 2, different room_id: 2", summary)
-        self.assertIn("Result: OK", summary)
-        self.assertIn(f"END   room_id={ROOM_A}  reason=timed out (105)", rec.out.getvalue())
+        self.assertIn("Every call had a different room_id", summary)
+        self.assertNotIn("Result: OK", summary)
 
     def test_verdict_same_room(self) -> None:
         rec = self.recorder()
@@ -96,9 +107,11 @@ class PureFunctionTests(unittest.TestCase):
         rec.handle(ring_message(ROOM_A, "r1"))
         self.assertIn("Vista una sola chiamata", rec.summary())
         rec.handle(ring_message(ROOM_B, "r2"))
+        self.assertIn("Ogni chiamata ha un room_id diverso", rec.summary())
+        rec.handle(ring_message(ROOM_A, "r3"))
         summary = rec.summary()
         self.assertIn("=== Riepilogo ===", summary)
-        self.assertIn("Chiamate viste: 2, room_id diversi: 2", summary)
+        self.assertIn("Chiamate viste: 3, room_id diversi: 2", summary)
         self.assertIn("Risultato: OK", summary)
         self.assertIn("non contiene token", summary)
         # the CALL lines are data: the same in every language

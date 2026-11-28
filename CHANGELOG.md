@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### English
+
+- Testers: new two-minute check for users of
+  [hass-unifi-access](https://github.com/imhotep/hass-unifi-access) 3.0.17+,
+  whose doorbell event now shows `room_id` and `guard_ids`.
+- Every check now calls **entry A twice and entry B once**, to find out
+  whether `room_id` is fixed per directory entry or new for every call.
+- `tools/watch_calls.py` 1.2: says so when every call had a new `room_id`
+  instead of reporting OK.
+
+### Italiano
+
+- Tester: nuova prova in 2 minuti per chi usa
+  [hass-unifi-access](https://github.com/imhotep/hass-unifi-access) 3.0.17+,
+  il cui evento campanello ora mostra `room_id` e `guard_ids`.
+- Ogni prova ora chiama **due volte la voce A e una volta la voce B**, per
+  capire se `room_id` è fisso per voce della rubrica o nuovo a ogni
+  chiamata.
+- `tools/watch_calls.py` 1.2: lo segnala quando ogni chiamata ha un
+  `room_id` nuovo, invece di dire OK.
+
 ## 0.2.0 - 2026-11-27
 
 ### English

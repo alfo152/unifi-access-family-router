@@ -34,15 +34,38 @@ except the intercom and the UniFi console in the stairwell.
 ## 🧪 Testers wanted
 
 Do you have a **G3 Intercom** (or Intercom) with **UniFi Access** and at
-least two directory entries? Install the router, leave `learn_mode: true`,
-call each entry once and
+least two directory entries? Pick the quickest check below, call **entry A
+twice and entry B once**, and
 [send a test report](https://github.com/alfo152/unifi-access-family-router/issues/new?template=test_report.yml)
 (English or Italian).
 
-The single most useful answer: **does each directory entry show a different
-`room_id` in the log?** With the default settings (no family IDs yet,
-unlock off) the router only logs: nothing rings and no door is unlocked.
+The single most useful answer: **does the same entry keep the same
+`room_id`, and does a different entry get a different one?** The same
+question for `door_guard_ids` (the call receivers) is the fallback: if each
+family has its own receivers, they may be enough to tell families apart.
 Remove tokens and passwords from anything you paste.
+
+### Two-minute check if you already use the UniFi Access integration
+
+Already using [hass-unifi-access](https://github.com/imhotep/hass-unifi-access)
+from HACS? Since **version 3.0.17** its doorbell event shows `room_id` and
+`guard_ids` for intercoms, so you need neither this router nor a script.
+
+1. Update **UniFi Access** in HACS to 3.0.17 or later and restart Home
+   Assistant.
+2. From the intercom, call **entry A**, then **entry A again**, then
+   **entry B**.
+3. While each call is ringing, open *Developer Tools → States*, search for
+   `doorbell` and note `room_id` and `guard_ids` in the attributes of the
+   intercom's doorbell entity. They disappear when the call ends.
+4. Tell us whether they are **the same for both calls to A** and
+   **different for B**.
+
+### Router add-on
+
+Install the add-on, leave `learn_mode: true` and make the same three calls.
+With the default settings (no family IDs yet, unlock off) the router only
+logs `LEARN:` lines: nothing rings and no door is unlocked.
 
 ### Five-minute check without Home Assistant
 
@@ -63,8 +86,8 @@ reaches the console. It only listens.
    On Windows, use `py` instead of `python3`. Messages are in English, or
    in Italian with `--lang it` (automatic on an Italian computer).
 
-3. Paste the token when asked, call each directory entry once from the
-   intercom, press **Ctrl+C** and share the summary it prints (no token
+3. Paste the token when asked, call entry A twice and entry B once from
+   the intercom, press **Ctrl+C** and share the summary it prints (no token
    inside).
 
 ---
@@ -258,9 +281,11 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 
 - **Real hardware**: the meaning of `room_id` is inferred from the official
   API reference (the *Trigger Doorbell* endpoint identifies a directory entry
-  by `room_name`). Learn mode shows the real values; confirm on your G3
-  Intercom that each entry has its own `room_id`. If it does not,
-  `door_guard_ids` (the call receivers) is the fallback rule.
+  by `room_name`). Public captures from a G2 Pro reader show values like
+  `WR-<device MAC>-<random>` that differ between rings, so `room_id` might
+  be created per call: calling the same entry twice settles it. If it is
+  not stable per entry, `door_guard_ids` (the call receivers) is the
+  fallback rule.
 - **Apple Home, automatic rings**: homebridge-unifi-protect ≥ 8.0 rings
   HomeKit for *every* intercom press, and its `Doorbell.Mute` switch also
   silences MQTT-triggered rings (checked in the 8.4.0 source). Per-family

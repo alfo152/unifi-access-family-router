@@ -4,8 +4,9 @@
 A standalone, read-only check: no Home Assistant, no Homebridge, no MQTT and
 nothing to install besides Python 3.8 or newer. It connects to the official
 UniFi Access notifications WebSocket, prints every intercom call with its
-room_id and, when you stop it, tells you whether different directory entries
-produced different room_ids, which is what per-family routing relies on.
+room_id and, when you stop it, tells you whether the same directory entry
+keeps its room_id while a different entry gets another one, which is what
+per-family routing relies on.
 
 It only listens: the API token needs just the "view:device" permission, which
 cannot unlock doors, and the script sends nothing to the console except the
@@ -15,13 +16,14 @@ Usage:
     python3 watch_calls.py CONSOLE_IP[:PORT] [--duration SECONDS] [--raw] [--lang en|it]
 
 The API token is read from the UNIFI_ACCESS_TOKEN environment variable or
-asked for (hidden input). Call each directory entry once from the intercom,
-then press Ctrl+C to see the summary. Messages are in Italian when the
+asked for (hidden input). From the intercom call entry A twice and entry B
+once, then press Ctrl+C to see the summary. Messages are in Italian when the
 computer is set to Italian (or with --lang it), otherwise in English.
 
 IT: verifica autonoma che ascolta soltanto. Mostra il room_id di ogni
-chiamata del citofono e, quando premi Ctrl+C, dice se voci diverse della
-rubrica danno room_id diversi. Messaggi in italiano se il computer è in
+chiamata del citofono e, quando premi Ctrl+C, dice se la stessa voce della
+rubrica mantiene il suo room_id e una voce diversa ne ha un altro (chiama
+due volte la voce A e una volta la voce B). Messaggi in italiano se il computer è in
 italiano (oppure con --lang it).
 """
 
@@ -42,7 +44,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-VERSION = "1.1"
+VERSION = "1.2"
 NOTIFY_PATH = "/api/v1/developer/devices/notifications"
 DEFAULT_PORT = 12445
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -71,7 +73,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "unreachable": "Cannot connect to {target}: {err}",
         "certificate": "Certificate SHA-256: {fp}",
         "mismatch": "The certificate does not match --fingerprint: stopping.",
-        "connected": "Connected. Call each directory entry once from the intercom.",
+        "connected": "Connected. From the intercom, call entry A twice and entry B once.",
         "ctrl_c": "Press Ctrl+C when done.",
         "duration": "Stopping by itself in {seconds:g} s.",
         "closed": "The console closed the connection: {err}",
@@ -81,9 +83,14 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "room": "  {room}: {n} call(s) (device {device}, door {door}, receivers {guards})",
         "none": ("No calls seen. Check that the token has the view:device permission "
                  "and call a directory entry from the intercom."),
-        "one": "Only one call seen: call at least two different directory entries.",
-        "ok": ("OK: different calls produced different room_ids. If each one was a "
-               "different directory entry, per-family routing by room_id works here."),
+        "one": "Only one call seen: call entry A twice and entry B once.",
+        "ok": ("OK: some calls shared a room_id and others did not. If the shared one "
+               "was the same entry called twice, per-family routing by room_id works "
+               "here."),
+        "per_call": ("Every call had a different room_id. If you called the same entry "
+                     "twice, room_id changes on every call and cannot identify the "
+                     "entry: please report it, and say whether the receivers above "
+                     "differ per entry. If you did not, call one entry twice."),
         "same": ("All calls used the same room_id. If you called different directory "
                  "entries, routing by room_id does NOT work on this setup: please report it."),
         "result": "Result: {verdict}",
@@ -99,7 +106,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "unreachable": "Impossibile collegarsi a {target}: {err}",
         "certificate": "Certificato SHA-256: {fp}",
         "mismatch": "Il certificato non corrisponde a --fingerprint: mi fermo.",
-        "connected": "Collegato. Dal citofono chiama una volta ogni voce della rubrica.",
+        "connected": "Collegato. Dal citofono chiama due volte la voce A e una volta la voce B.",
         "ctrl_c": "Quando hai finito premi Ctrl+C.",
         "duration": "Si ferma da solo tra {seconds:g} s.",
         "closed": "La console ha chiuso la connessione: {err}",
@@ -110,10 +117,15 @@ MESSAGES: Dict[str, Dict[str, str]] = {
                  "destinatari {guards})"),
         "none": ("Nessuna chiamata vista. Controlla che il token abbia il permesso "
                  "view:device e chiama una voce della rubrica dal citofono."),
-        "one": "Vista una sola chiamata: chiama almeno due voci diverse della rubrica.",
-        "ok": ("OK: chiamate diverse hanno dato room_id diversi. Se ognuna era una voce "
-               "diversa della rubrica, qui lo smistamento per famiglia con il room_id "
-               "funziona."),
+        "one": "Vista una sola chiamata: chiama due volte la voce A e una volta la voce B.",
+        "ok": ("OK: alcune chiamate hanno lo stesso room_id e altre no. Se quello in "
+               "comune era della stessa voce chiamata due volte, qui lo smistamento "
+               "per famiglia con il room_id funziona."),
+        "per_call": ("Ogni chiamata ha un room_id diverso. Se hai chiamato due volte la "
+                     "stessa voce, il room_id cambia a ogni chiamata e non identifica la "
+                     "voce: segnalalo, per favore, e di' se i destinatari qui sopra "
+                     "cambiano da voce a voce. Se non l'hai fatto, chiama due volte una "
+                     "voce."),
         "same": ("Tutte le chiamate hanno lo stesso room_id. Se hai chiamato voci diverse "
                  "della rubrica, qui lo smistamento con il room_id NON funziona: "
                  "segnalalo, per favore."),
@@ -443,6 +455,8 @@ class Recorder:
             verdict = msg["none"]
         elif len(self.calls) == 1:
             verdict = msg["one"]
+        elif len(rooms) == len(self.calls):
+            verdict = msg["per_call"]
         elif len(rooms) >= 2:
             verdict = msg["ok"]
         else:
