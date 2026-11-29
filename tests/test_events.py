@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from family_router.events import REASONS, CallEnded, RingEvent, parse_message
+from family_router.events import REASONS, CallEnded, CallHint, RingEvent, parse_message
 
 from .support import load_fixture
 
@@ -43,6 +43,30 @@ class EventParsingTests(unittest.TestCase):
         ended = parse_message(json.dumps(payload))
         assert isinstance(ended, CallEnded)
         self.assertIsNone(ended.reason_code)
+
+    def test_call_hints(self) -> None:
+        """Messages that suggest a call without a notification (Viewer-only entries)."""
+
+        v2 = {
+            "event": "access.data.v2.location.update",
+            "data": {"id": "door-1", "location_type": "door",
+                     "thumbnail": {"type": "thumbnail", "url": "x", "door_thumbnail_last_update": 1}},
+            "meta": {"object_type": "location", "target_field": ["thumbnail"]},
+        }
+        self.assertEqual(parse_message(json.dumps(v2)), CallHint("location"))
+        legacy = {
+            "event": "access.data.location.update",
+            "data": {"unique_id": "door-1", "extras": {"door_thumbnail": "x",
+                                                       "door_thumbnail_last_update": 1}},
+        }
+        self.assertEqual(parse_message(json.dumps(legacy)), CallHint("location"))
+        renamed = {"event": "access.data.v2.location.update",
+                   "data": {"id": "door-1", "name": "Portone"}, "meta": {"target_field": ["name"]}}
+        self.assertIsNone(parse_message(json.dumps(renamed)))
+        entry = {"_id": "log-1", "_source": {"event": {"type": "access.remotecall.request"}}}
+        hint = parse_message(json.dumps({"event": "access.logs.add", "data": entry}))
+        self.assertEqual(hint, CallHint("log", (entry,)))
+        self.assertIsNone(parse_message('{"event": "access.logs.add", "data": null}'))
 
     def test_webhook_event_is_ignored(self) -> None:
         # The webhook variant has no room_id: it must not be used.

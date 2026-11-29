@@ -17,7 +17,7 @@ from typing import Callable, Mapping
 
 from .config import Config, DoorConfig
 from .directory import normalize_name
-from .events import CallEnded, RingEvent
+from .events import CallEnded, CallHint, RingEvent
 
 __all__ = ["FamilyRouter", "Publish", "Topics", "RESULT_EVENT_TYPES"]
 
@@ -140,8 +140,8 @@ class FamilyRouter:
             return False, f"entry '{ring.directory_name}' is another family's"
         return False, "no rule matched"
 
-    def handle(self, event: RingEvent | CallEnded | None) -> list[Publish]:
-        if event is None:
+    def handle(self, event: RingEvent | CallEnded | CallHint | None) -> list[Publish]:
+        if event is None or isinstance(event, CallHint):
             return []
         if isinstance(event, RingEvent):
             return self._on_ring(event)
@@ -183,6 +183,7 @@ class FamilyRouter:
         if self._config.learn_mode:
             info = {
                 "request_id": ring.request_id,
+                "source": ring.source,
                 "directory_name": ring.directory_name,
                 "directory_id": ring.directory_id,
                 "room_id": ring.room_id,
@@ -194,11 +195,14 @@ class FamilyRouter:
                 "matched": matched,
             }
             _LOGGER.warning(
-                "LEARN: ring on %s (%s) entry='%s' door_guard_ids=%s -> %s%s",
+                "LEARN: ring on %s (%s) entry='%s' door_guard_ids=%s%s -> %s%s",
                 ring.door_name or ring.device_name or ring.device_id or "?",
                 ring.device_id or "?",
                 ring.directory_name or "?",
                 ",".join(ring.door_guard_ids) or "-",
+                " [no notification: found in the system log]"
+                if ring.source == "system_log"
+                else "",
                 "MATCH" if matched else "no match",
                 (
                     f' (add-on: family.directory_names "{ring.directory_name}")'
@@ -229,6 +233,7 @@ class FamilyRouter:
                     {
                         "event_type": "ring",
                         "request_id": ring.request_id,
+                        "source": ring.source,
                         "directory_name": ring.directory_name,
                         "room_id": ring.room_id,
                         "door_name": ring.door_name,

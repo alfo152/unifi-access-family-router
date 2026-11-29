@@ -83,4 +83,9 @@ unlock:
 
 learn_mode: false
 call_timeout_seconds: 60
+# EN: seconds between system log checks for calls without a notification
+#     (entries that ring only Intercom Viewers); 0 = off
+# IT: secondi tra i controlli del registro per le chiamate senza avviso
+#     (voci che fanno squillare solo gli Intercom Viewer); 0 = spento
+log_poll_seconds: 10
 log_level: info

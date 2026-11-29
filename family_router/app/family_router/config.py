@@ -143,6 +143,9 @@ class Config:
     unlock: UnlockConfig = field(default_factory=UnlockConfig)
     learn_mode: bool = False
     call_timeout_seconds: float = 60.0
+    #: seconds between system log checks for calls without a notification
+    #: (entries that ring only Intercom Viewers); 0 turns the check off
+    log_poll_seconds: float = 10.0
     log_level: str = "info"
 
 
@@ -366,6 +369,9 @@ def parse_config(
     if log_level not in _LOG_LEVELS:
         raise ConfigError(f"'log_level' must be one of: {', '.join(_LOG_LEVELS)}")
     call_timeout = _float(raw, "call_timeout_seconds", "root", 60.0, 5.0, 600.0)
+    log_poll = _float(raw, "log_poll_seconds", "root", 10.0, 0.0, 60.0)
+    if 0 < log_poll < 3:
+        raise ConfigError("'log_poll_seconds' must be 0 (off) or at least 3")
 
     # access ---------------------------------------------------------------
     a = _section(raw, "access")
@@ -506,6 +512,7 @@ def parse_config(
         unlock=unlock,
         learn_mode=learn_mode,
         call_timeout_seconds=call_timeout,
+        log_poll_seconds=log_poll,
         log_level=log_level,
     )
 

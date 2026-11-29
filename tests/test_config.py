@@ -64,6 +64,14 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(cfg.learn_mode)
         self.assertTrue(cfg.family.directory_from_name)
 
+    def test_log_poll_seconds(self) -> None:
+        self.assertEqual(make_config().log_poll_seconds, 10.0)
+        self.assertEqual(make_config(log_poll_seconds=0).log_poll_seconds, 0.0)
+        self.assertEqual(make_config(log_poll_seconds=30).log_poll_seconds, 30.0)
+        for bad in (1, -1, 61):
+            with self.assertRaises(ConfigError):
+                make_config(log_poll_seconds=bad)
+
     def test_directory_names(self) -> None:
         cfg = make_config(family={"name": "Rossi", "match": {"directory_names": ["Interno 3"]}})
         self.assertEqual(cfg.family.match.directory_names, ("Interno 3",))

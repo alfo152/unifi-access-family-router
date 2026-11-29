@@ -1,5 +1,5 @@
 name: UniFi Access Family Router
-version: "0.3.1"
+version: "0.4.0"
 slug: access_family_router
 description: >-
   Rings only the called family on a UniFi Access intercom (G3), with a button
@@ -49,6 +49,7 @@ options:
     relock_seconds: 5
   learn_mode: true
   call_timeout_seconds: 60
+  log_poll_seconds: 10
   log_level: info
 schema:
   access:
@@ -90,4 +91,5 @@ schema:
     relock_seconds: float(1,60)
   learn_mode: bool
   call_timeout_seconds: int(5,600)
+  log_poll_seconds: int(0,60)?
   log_level: list(debug|info|warning|error)

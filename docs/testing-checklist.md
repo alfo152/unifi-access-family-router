@@ -20,8 +20,11 @@ for **each** family.
 - [ ] The log line appears within a few seconds of the press (usually up
       to 3 s, sometimes about 10 s). The log says after how many seconds the
       entry was found: please include it in your report.
-- [ ] An entry that rings **only Intercom Viewers** (no phone) still rings:
-      if not, add a phone receiver to it and report it in an issue.
+- [ ] An entry that rings **only Intercom Viewers** (no phone) still rings
+      its family, with `[no notification: found in the system log]` in the
+      log line. Note how long it took, and report it if it does not ring.
+- [ ] A normal call never rings twice (once from the notification, once
+      from the system log).
 
 If the log says the entry was not found in the system log, check the
 `view:system_log` permission of the token and report it in an issue.

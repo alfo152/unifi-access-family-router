@@ -23,13 +23,13 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.3.1. The key question is answered on a real G3 Intercom:
-> `room_id` changes on every call, while the Access **system log** names the
-> pressed directory entry
+> **Status:** 0.4.0. **Tested on a real G3 Intercom**: routing by
+> **directory entry name** (read from the Access system log) rang only the
+> pressed entry's family, 3 presses out of 3
 > ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)).
-> Since 0.3.0 it routes by **entry name**. Verified with an automated test suite and a
-> simulated 3-family building; the router itself still needs a run on real
-> hardware: see [Known limitations](#known-limitations) and the
+> 0.4.0 adds calls to entries that ring **only Intercom Viewers**, which send
+> no notification: they are found in the system log (still to be confirmed on
+> real hardware). See [Known limitations](#known-limitations) and the
 > [test checklist](docs/testing-checklist.md).
 
 [![Open your Home Assistant instance and show the add add-on repository dialog with this repository pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
@@ -44,15 +44,16 @@ twice and entry B once**, and
 
 What we still want to know:
 
-- does the router ring **only** the family whose entry was pressed?
-- how long after the press does it ring (it reads the system log right
-  after the ring)?
-- does a call still arrive when an entry rings **only Intercom Viewers** (no
-  phone among its receivers)?
+- does the router ring **only** the family whose entry was pressed (confirmed
+  once on a G3: more reports welcome)?
+- how long after the press does it ring?
+- does an entry that rings **only Intercom Viewers** (no phone among its
+  receivers) ring too, and after how long? The log line says
+  `[no notification: found in the system log]`.
 
 ### Router add-on
 
-Install the add-on (0.3.1 or later), give it a token with **view:device**
+Install the add-on (0.4.0 or later), give it a token with **view:device**
 and **view:system_log**, and set `family.name` to the name of one directory
 entry. With `learn_mode: true` (the default) the log shows every call:
 
@@ -107,11 +108,13 @@ computer that reaches the console. It only reads.
 1. A visitor selects a family in the G3 Intercom directory.
 2. The console sends `access.remote_view` on the notifications WebSocket. Its
    `room_id` is a new session id on every call, so it does not say which
-   entry was pressed.
+   entry was pressed. (A call to an entry that rings only Intercom Viewers
+   sends no notification at all: see step 3.)
 3. Each family's router reads the Access **system log** (official API,
    `view:system_log`), where the call is recorded with the exact name of the
-   pressed entry, and compares it with its own entry name. Only the matching
-   router reacts:
+   pressed entry, and compares it with its own entry name. Calls without a
+   notification are found there too, when the door thumbnail changes or at
+   the next regular check. Only the matching router reacts:
    - fires the **Doorbell** event entity and turns **Call active** on in that
      family's Home Assistant; the Home Assistant HomeKit Bridge rings that
      family's Apple Home (notification with snapshot, live video);
@@ -241,6 +244,7 @@ the same options (match rules directly under `family`).
 | `unlock.relock_seconds` | `5` | Seconds the lock shows *unlocked* before *locked* again (1–60) |
 | `learn_mode` | `false` | Log/publish the pressed entry of every call (add-on default: `true`) |
 | `call_timeout_seconds` | `60` | Close a call that never received an end event |
+| `log_poll_seconds` | `10` | Seconds between system log checks for calls without a notification (Viewer-only entries); `0` = off |
 | `log_level` | `info` | `debug`, `info`, `warning`, `error` |
 
 ## MQTT topics
@@ -250,7 +254,7 @@ the same options (match rules directly under `family`).
 | Topic | Direction | Payload |
 | --- | --- | --- |
 | `<base>/status` | out, retained | `online` / `offline` (Last Will) |
-| `<base>/ring` | out | `{"event_type":"ring","request_id","directory_name","room_id","door_name","device_name"}` |
+| `<base>/ring` | out | `{"event_type":"ring","request_id","source","directory_name","room_id","door_name","device_name"}` |
 | `<base>/call` | out, retained | `ON` / `OFF` |
 | `<base>/call_result` | out | `{"event_type":"answered_elsewhere\|unlocked\|rejected\|canceled\|timeout\|expired\|unknown","reason_code","request_id"}` |
 | `<base>/learn` | out, retained | Entry name and IDs of the last call (learn mode only) |
@@ -286,9 +290,11 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
   real hardware. It rings once the entry can be read from the log: on a
   real G3 this took up to 3 s for most presses and about 10 s for one, so
   the router keeps looking for about 15 s.
-- **Calls that only ring Intercom Viewers** may produce no WebSocket
-  notification (reported on a UA Intercom), so the router would not see
-  them: give every entry at least one phone (app user) among its receivers.
+- **Calls that only ring Intercom Viewers** send no WebSocket notification
+  (confirmed on a G3). The router finds them in the system log when the
+  door thumbnail changes (a few seconds) or at the next regular check
+  (`log_poll_seconds`, every 10 s by default), so they may ring a little
+  later than other calls. Not yet confirmed on real hardware.
 - **Entry names** must be different for each family on the same intercom.
 - **Apple Home, automatic rings**: homebridge-unifi-protect ≥ 8.0 rings
   HomeKit for *every* intercom press, and its `Doorbell.Mute` switch also

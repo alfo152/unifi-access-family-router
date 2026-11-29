@@ -20,9 +20,9 @@ from typing import Any, Awaitable, Callable, Protocol
 
 from .aiotools import with_timeout
 from .config import Config, DoorConfig
-from .directory import DirectoryResolver
+from .directory import DEFAULT_WAITS, CallEntry, DirectoryResolver, MissedCallFinder
 from .discovery import discovery_filter, discovery_messages
-from .events import CallEnded, RingEvent, parse_message
+from .events import CallEnded, CallHint, RingEvent, parse_message
 from .mqtt import Message, MqttClient, Will
 from .router import FamilyRouter, Publish
 
@@ -101,6 +101,8 @@ class Service:
         mqtt_initial_backoff: float = 1.0,
         mqtt_max_backoff: float = 30.0,
         resolver: DirectoryResolver | None = None,
+        finder: MissedCallFinder | None = None,
+        burst_waits: tuple[float, ...] = DEFAULT_WAITS,
     ) -> None:
         self.config = config
         self.router = FamilyRouter(config, clock=clock)
@@ -119,6 +121,18 @@ class Service:
         ):
             resolver = DirectoryResolver(access)  # type: ignore[arg-type]
         self._resolver = resolver
+        if finder is None and isinstance(resolver, DirectoryResolver):
+            poll = config.log_poll_seconds
+            # Without regular reads the gap between two reads can be long:
+            # the 2-minute read window alone keeps old calls from ringing.
+            max_gap = poll + 30.0 if poll > 0 else float("inf")
+            finder = MissedCallFinder(
+                access, resolver, max_gap=max(60.0, max_gap)  # type: ignore[arg-type]
+            )
+        self._finder = finder
+        self._burst_waits = burst_waits
+        self._burst_task: "asyncio.Task[None] | None" = None
+        self._scan_lock = asyncio.Lock()
         self._pending: dict[str, "asyncio.Task[None]"] = {}
         self._ended_early: set[str] = set()
         self._mqtt_factory = mqtt_factory or self._default_mqtt_factory
@@ -174,6 +188,14 @@ class Service:
 
     async def _on_access_message(self, raw: str | bytes) -> None:
         event = parse_message(raw)
+        if isinstance(event, CallHint):
+            if self._finder is not None:
+                if event.kind == "log":
+                    async with self._scan_lock:
+                        self._route_missed(self._finder.offer(event.entries))
+                else:
+                    self._start_burst()
+            return
         if isinstance(event, RingEvent) and self._resolver is not None:
             if event.request_id not in self._pending and not self.router.has_seen(
                 event.request_id
@@ -210,6 +232,69 @@ class Service:
             )
             return
         self._enqueue(self.router.handle(ring))
+
+    # ------------------------------------------ calls without notification
+
+    def _route_missed(self, entries: list[CallEntry]) -> bool:
+        """Route log-only calls; ``False`` if postponed. Call with the lock held."""
+
+        if not entries:
+            return False
+        if self._pending:
+            # A notified call is still looking for its own log entry: wait,
+            # or that entry could be taken for a call without notification.
+            return False
+        assert self._resolver is not None
+        for entry in entries:
+            self._resolver.mark_used(entry.log_id)
+            ring = RingEvent(
+                request_id=f"log-{entry.log_id}",
+                room_id="",
+                device_id=entry.intercom_id,
+                door_name=entry.door_name,
+                create_time=entry.published_ms // 1000,
+                directory_name=entry.name,
+                directory_id=entry.entry_id,
+                source="system_log",
+            )
+            _LOGGER.info(
+                "Call to entry '%s' came without a notification (an entry that rings "
+                "only Intercom Viewers?): routing it from the system log",
+                entry.name,
+            )
+            self._enqueue(self.router.handle(ring))
+        return True
+
+    async def _scan_missed(self) -> bool:
+        assert self._finder is not None
+        async with self._scan_lock:
+            return self._route_missed(await self._finder.scan())
+
+    def _start_burst(self) -> None:
+        """A call may have just happened: read the log a few times soon."""
+
+        if self._burst_task is not None and not self._burst_task.done():
+            self._burst_task.cancel()
+        self._burst_task = asyncio.create_task(self._burst(), name="log-burst")
+
+    async def _burst(self) -> None:
+        for wait in (0.0, *self._burst_waits):
+            await asyncio.sleep(wait)
+            if await self._scan_missed():
+                return
+
+    async def _poll_loop(self) -> None:
+        """First read: note the calls already in the log. Then check regularly."""
+
+        if self._finder is None:
+            return
+        await self._scan_missed()
+        interval = self.config.log_poll_seconds
+        if interval <= 0:
+            return
+        while True:
+            await asyncio.sleep(interval)
+            await self._scan_missed()
 
     def _on_access_state(self, connected: bool) -> None:
         self.access_connected = connected
@@ -319,9 +404,8 @@ class Service:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - informational only
-            _LOGGER.warning(
-                "LEARN: cannot list doors (%s). The token needs 'view:space' for unlock.", exc
-            )
+            log = _LOGGER.warning if self.config.unlock.enabled else _LOGGER.info
+            log("LEARN: cannot list doors (%s). The token needs 'view:space' for unlock.", exc)
             return
         for door in doors:
             name = door.get("full_name") or door.get("name") or "?"
@@ -473,12 +557,15 @@ class Service:
         helpers = []
         if self.config.learn_mode:
             helpers.append(asyncio.create_task(self._log_doors(), name="learn-doors"))
+        if self._finder is not None:
+            helpers.append(asyncio.create_task(self._poll_loop(), name="log-poll"))
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
             raise RuntimeError("a service task stopped unexpectedly")
         finally:
+            burst = [self._burst_task] if self._burst_task is not None else []
             await _cancel_and_wait(
-                tasks + helpers + list(self._pending.values()), timeout=10.0
+                tasks + helpers + burst + list(self._pending.values()), timeout=10.0
             )

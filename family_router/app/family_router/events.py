@@ -13,6 +13,12 @@ Only the two doorbell events are used:
 not say which directory entry was pressed. The entry name is looked up in
 the Access system log instead (see :mod:`family_router.directory`) and
 stored in ``directory_name``.
+
+A call to an entry that rings **only Intercom Viewers** sends no
+``access.remote_view`` at all (confirmed on a G3 Intercom). Such calls are
+found in the system log; :class:`CallHint` marks the WebSocket messages
+that suggest a call just happened (the door location gets a new thumbnail,
+or the console pushes the log entry itself), so the log is read at once.
 """
 
 from __future__ import annotations
@@ -60,6 +66,8 @@ class RingEvent:
     #: name and id of the directory entry, filled in from the system log
     directory_name: str = ""
     directory_id: str = ""
+    #: "notification" (access.remote_view) or "system_log" (no notification)
+    source: str = "notification"
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
@@ -72,7 +80,18 @@ class CallEnded:
     reason: str
 
 
-Event = Union[RingEvent, CallEnded]
+@dataclass(frozen=True)
+class CallHint:
+    """A WebSocket message suggesting that a call may have just happened."""
+
+    kind: str  # "location" (new door thumbnail) or "log" (pushed log entry)
+    entries: tuple[dict[str, Any], ...] = ()
+
+
+Event = Union[RingEvent, CallEnded, CallHint]
+
+LOCATION_EVENTS = ("access.data.location.update", "access.data.v2.location.update")
+LOG_EVENT = "access.logs.add"
 
 
 def _text(value: Any) -> str:
@@ -157,5 +176,27 @@ def parse_message(message: str | bytes) -> Event | None:
         code = _int_or_none(data.get("reason_code"))
         reason = REASONS.get(code, "unknown") if code is not None else "unknown"
         return CallEnded(request_id=request_id, reason_code=code, reason=reason)
+
+    if event in LOCATION_EVENTS:
+        data = _data(payload)
+        meta_raw = payload.get("meta")
+        meta: dict[str, Any] = meta_raw if isinstance(meta_raw, dict) else {}
+        fields_raw = meta.get("target_field")
+        fields: list[Any] = fields_raw if isinstance(fields_raw, list) else []
+        extras_raw = data.get("extras")
+        extras: dict[str, Any] = extras_raw if isinstance(extras_raw, dict) else {}
+        if (
+            "thumbnail" in fields
+            or isinstance(data.get("thumbnail"), dict)
+            or "door_thumbnail_last_update" in extras
+        ):
+            return CallHint("location")
+        return None
+
+    if event == LOG_EVENT:
+        data = _data(payload)
+        if data:
+            return CallHint("log", (data,))
+        return None
 
     return None

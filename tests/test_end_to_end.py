@@ -181,6 +181,22 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
         await c.wait_for(lambda: self.doorbells("c") == 1)
         self.assertEqual(self.doorbells("b"), 1)
 
+        # 4b) B's second entry rings only an Intercom Viewer: the console sends
+        #     no access.remote_view, only the door thumbnail update; the call
+        #     is found in the system log and rings family B only
+        await self.console.log_call("Famiglia B")
+        await self.console.broadcast(json.dumps({
+            "event": "access.data.v2.location.update",
+            "data": {"id": "door-1", "thumbnail": {"type": "thumbnail", "url": "x"}},
+            "meta": {"object_type": "location", "target_field": ["thumbnail"]},
+        }))
+        await b.wait_for(lambda: self.doorbells("b") == 2, timeout=10)
+        await b.wait_for(lambda: json.loads(self.last("b", "ring"))["source"] == "system_log")
+        ring = json.loads(self.last("b", "ring"))
+        self.assertEqual((ring["source"], ring["directory_name"]), ("system_log", "Famiglia B"))
+        await asyncio.sleep(0.5)
+        self.assertEqual([self.doorbells(n) for n in "abc"], [1, 2, 1])
+
         # 5) family A unlocks from Home Assistant (button press)
         await a.inject(topic("a", "unlock/set"), b"PRESS", qos=1)
         http = await self.console.wait_event(lambda e: e["event"] == "http" and e["method"] == "PUT")
@@ -230,6 +246,7 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
             )
         await self.ring("famiglia  c", "call-4")  # case and spaces do not matter
         await c.wait_for(lambda: self.doorbells("c") == 2)
+        self.assertEqual(self.doorbells("b"), 2)
 
         # 9) family A's broker restarts -> A reconnects and republishes state
         port = a.port
@@ -241,6 +258,7 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
         await a.wait_for(lambda: self.last("a", "status") == "online", timeout=10)
         await self.ring("Famiglia A", "call-5")
         await a.wait_for(lambda: self.doorbells("a") == 2, timeout=5)
+        self.assertEqual([self.doorbells(n) for n in "bc"], [2, 2])  # never twice
 
         # 10) final separation check on every broker
         for name, broker in self.brokers.items():

@@ -22,8 +22,11 @@ riga per **ciascuna** famiglia.
       a 3 s, a volte circa 10 s). Il log dice dopo quanti secondi la voce è
       stata trovata: scrivilo nel resoconto.
 - [ ] Una voce che fa squillare **solo gli Intercom Viewer** (nessun
-      telefono) squilla lo stesso: se no, aggiungile un telefono tra i
-      destinatari e segnalalo in una issue.
+      telefono) fa squillare lo stesso la sua famiglia, con
+      `[no notification: found in the system log]` nella riga del log.
+      Annota quanto tempo ci ha messo, e segnalalo se non squilla.
+- [ ] Una chiamata normale non squilla mai due volte (una dall'avviso, una
+      dal registro di sistema).
 
 Se il registro dice che la voce non è stata trovata nel registro di sistema,
 controlla il permesso `view:system_log` del token e segnalalo in una issue.

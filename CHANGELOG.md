@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.4.0 - 2026-11-29
+
+### English
+
+- **Calls to entries that ring only Intercom Viewers.** Tested on a G3
+  Intercom: such calls send no `access.remote_view`, but they are in the
+  system log (thanks to Zoltun). The router now finds them there:
+  - right away when the door's location update carries a new thumbnail,
+    reading the log a few times over about 15 s;
+  - at once when the console pushes the log entry (`access.logs.add`);
+  - every `log_poll_seconds` (new option, default 10, 0 = off) as a safety
+    net.
+- A call is never routed twice: log entries taken by notified calls are
+  skipped, and log-only calls wait while a notified call is still looking
+  for its own entry. Nothing old rings at start-up or after a long
+  connection loss.
+- The pressed entry must be within 5 s of the notification (20 s if the
+  clocks differ), so two calls close together keep their own entries.
+- The ring MQTT message carries `source` (`notification` or `system_log`);
+  learn mode marks log-only calls.
+- With unlock off, "cannot list doors" is logged at info level.
+- 0.3.1 was tested on a real G3: 3 presses out of 3 routed correctly, the
+  entry found after 2.2 to 4.8 s.
+
+### Italiano
+
+- **Chiamate alle voci che fanno squillare solo gli Intercom Viewer.**
+  Provato su un G3 Intercom: queste chiamate non mandano nessun
+  `access.remote_view`, ma sono nel registro di sistema (grazie a Zoltun).
+  Ora il router le trova lì:
+  - subito, quando l'aggiornamento della porta porta una nuova foto,
+    leggendo il registro alcune volte in circa 15 s;
+  - subito, quando la console invia la voce del registro
+    (`access.logs.add`);
+  - ogni `log_poll_seconds` (nuova opzione, di base 10, 0 = spento) come
+    rete di sicurezza.
+- Una chiamata non viene mai smistata due volte: le voci del registro già
+  prese dalle chiamate con avviso vengono saltate, e le chiamate senza
+  avviso aspettano finché una chiamata con avviso sta ancora cercando la
+  sua voce. All'avvio o dopo una lunga disconnessione non squilla niente di
+  vecchio.
+- La voce premuta deve essere entro 5 s dall'avviso (20 s se gli orologi
+  non coincidono), così due chiamate ravvicinate tengono ciascuna la sua.
+- Il messaggio MQTT dello squillo contiene `source` (`notification` o
+  `system_log`); la modalità apprendimento segna le chiamate senza avviso.
+- Con l'apertura spenta, "cannot list doors" compare come messaggio
+  informativo.
+- La 0.3.1 è stata provata su una G3 vera: 3 pressioni su 3 smistate
+  correttamente, voce trovata dopo 2,2–4,8 s.
+
 ## 0.3.1 - 2026-11-29
 
 ### English

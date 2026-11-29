@@ -418,6 +418,108 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(mqtt.published), before)
         self.assertEqual(self.resolver_calls, ["short"])
 
+    async def start_with_log(self) -> tuple[Service, list[dict[str, Any]]]:
+        """Real resolver and finder over a fake system log, fast timings."""
+
+        import time as _time
+
+        from family_router.directory import DirectoryResolver
+
+        hits: list[dict[str, Any]] = []
+        reads: list[float] = []
+
+        async def search_system_logs(since: int, until: int, *, topic: str = "all",
+                                     page_size: int = 50) -> list[dict[str, Any]]:
+            reads.append(_time.time())
+            return list(hits)
+
+        self.access.search_system_logs = search_system_logs  # type: ignore[attr-defined]
+        self.reads = reads
+        resolver = DirectoryResolver(self.access, waits=(0.02,) * 10)  # type: ignore[arg-type]
+        cfg = make_config(family={"id": "family_a", "name": "Famiglia A", "match": {}},
+                          log_poll_seconds=0)
+        service = Service(cfg, access=self.access, mqtt_factory=FakeMqtt, clock=self.clock,
+                          expiry_interval=0.02, resolver=resolver, burst_waits=(0.02,) * 5)
+        self.task = asyncio.create_task(service.run())
+        await asyncio.wait_for(service.mqtt_connected.wait(), 3)
+        await self.access.ready.wait()
+        await until(lambda: len(reads) >= 1)  # start-up read: takes note of the log
+        return service, hits
+
+    @staticmethod
+    def log_hit(name: str, log_id: str, published: float | None = None) -> dict[str, Any]:
+        import time as _time
+
+        return {
+            "_id": log_id,
+            "_source": {
+                "event": {"type": "access.remotecall.request",
+                          "published": int((published or _time.time()) * 1000)},
+                "target": [
+                    {"type": "UA-G3-Intercom", "id": "e4388386be1d", "display_name": "G3"},
+                    {"type": "door", "id": "d1", "display_name": "Portone"},
+                    {"type": "UA-Int-Viewer", "id": "v1", "display_name": "Viewer"},
+                    {"type": "directory", "id": f"id-{log_id}", "display_name": name},
+                ],
+            },
+        }
+
+    async def test_viewer_only_call_rings_from_the_system_log(self) -> None:
+        import time as _time
+
+        service, hits = await self.start_with_log()
+        mqtt = FakeMqtt.instances[0]
+        location = json.dumps({"event": "access.data.v2.location.update",
+                               "data": {"id": "d1", "thumbnail": {"url": "x"}},
+                               "meta": {"target_field": ["thumbnail"]}})
+        # 1. no notification, only the door thumbnail update; the log entry
+        #    becomes searchable a moment later
+        await self.access.emit(location)
+        await asyncio.sleep(0.05)
+        hits.append(self.log_hit("famiglia a", "viewer-1"))
+        await until(lambda: f"unifi/protect/{MAC}/doorbell/set" in mqtt.topics())
+        ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
+        self.assertEqual((ring["source"], ring["directory_name"]), ("system_log", "famiglia a"))
+        self.assertEqual(ring["request_id"], "log-viewer-1")
+
+        # 2. a notified call: the burst from its thumbnail update must not ring it twice
+        before = len([p for p in mqtt.published if p[0] == f"{BASE}/ring"])
+        hits.append(self.log_hit("Famiglia A", "notified-1"))
+        await self.access.emit(ring_message("WR-x-1", "notified", create_time=int(_time.time())))
+        await self.access.emit(location)
+        await asyncio.sleep(0.4)
+        rings = [json.loads(p[1]) for p in mqtt.published if p[0] == f"{BASE}/ring"]
+        self.assertEqual(len(rings), before + 1)
+        self.assertEqual(rings[-1]["source"], "notification")
+
+        # 3. a log entry pushed on the WebSocket is routed at once (another family's here)
+        with self.assertLogs("family_router.service", level="INFO") as logs:
+            await self.access.emit(json.dumps({"event": "access.logs.add",
+                                               "data": self.log_hit("Famiglia B", "pushed-1")}))
+        self.assertIn("came without a notification", "\n".join(logs.output))
+        rings = [p for p in mqtt.published if p[0] == f"{BASE}/ring"]
+        self.assertEqual(len(rings), before + 1)
+        self.assertTrue(service._resolver.is_used("pushed-1"))  # type: ignore[union-attr]
+
+    async def test_missed_call_waits_for_pending_lookups(self) -> None:
+        import time as _time
+
+        service, hits = await self.start_with_log()
+        mqtt = FakeMqtt.instances[0]
+        # a notified call whose own entry is not written yet: the log only
+        # holds a Viewer-only call; it must wait until the lookup is over
+        hits.append(self.log_hit("Famiglia A", "viewer-2", published=_time.time() - 30))
+        await self.access.emit(ring_message("WR-x-2", "slow", create_time=int(_time.time())))
+        self.assertTrue(service._pending)
+        async with service._scan_lock:
+            self.assertFalse(service._route_missed(service._finder.offer(hits)))  # type: ignore[union-attr]
+        with self.assertLogs("family_router.directory", level="WARNING"):
+            await until(lambda: not service._pending)  # lookup gives up (own entry never came)
+        self.assertTrue(await service._scan_missed())
+        await until(lambda: any(p[0] == f"{BASE}/ring" for p in mqtt.published))
+        ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
+        self.assertEqual(ring["request_id"], "log-viewer-2")
+
     async def test_learn_mode_logs_doors(self) -> None:
         from family_router.config import parse_config
 
@@ -441,11 +543,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
         self.access.list_doors = failing  # type: ignore[attr-defined]
-        with self.assertLogs("family_router.service", level="WARNING") as logs:
+        # unlock off: a read-only token is expected, so only an info line
+        with self.assertLogs("family_router.service", level="INFO") as logs:
             service = Service(cfg, access=self.access, mqtt_factory=FakeMqtt, clock=self.clock)
             self.task = asyncio.create_task(service.run())
             await asyncio.wait_for(service.mqtt_connected.wait(), 3)
             await until(lambda: any("view:space" in line for line in logs.output))
+        self.assertTrue(any(line.startswith("INFO:") and "view:space" in line for line in logs.output))
 
     async def test_shutdown_publishes_offline(self) -> None:
         await self.start()

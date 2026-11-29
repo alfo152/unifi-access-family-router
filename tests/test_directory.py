@@ -7,7 +7,12 @@ import unittest
 from dataclasses import replace
 from typing import Any
 
-from family_router.directory import DirectoryResolver, normalize_name, parse_call_entries
+from family_router.directory import (
+    DirectoryResolver,
+    MissedCallFinder,
+    normalize_name,
+    parse_call_entries,
+)
 from family_router.events import RingEvent
 
 NOW = 1_764_410_000.0
@@ -28,6 +33,8 @@ def hit(name: str, published_s: float, device: str = INTERCOM, log_id: str = "",
             "event": {"type": kind, "log_key": kind, "published": int(published_s * 1000)},
             "target": [
                 {"type": "UA-G3-Intercom", "id": device, "display_name": "G3 Intercom"},
+                {"type": "door", "id": "door-1", "display_name": "Portone"},
+                {"type": "UA-Int-Viewer", "id": "viewer-1", "display_name": "Viewer"},
                 {"type": "directory", "id": f"id-{name}", "display_name": name},
             ],
         },
@@ -84,6 +91,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual((entry.name, entry.entry_id), ("Famiglia Rossi", "id-Famiglia Rossi"))
         self.assertEqual(entry.published_ms, int(NOW * 1000))
         self.assertIn(INTERCOM, entry.device_ids)
+        self.assertEqual((entry.intercom_id, entry.door_name), (INTERCOM, "Portone"))
 
     def test_normalize_name(self) -> None:
         self.assertEqual(normalize_name("  Famiglia   ROSSI "), normalize_name("famiglia rossi"))
@@ -180,6 +188,17 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await self.resolver(log).resolve(ring()))
         self.assertEqual(log.calls, 5)
 
+    async def test_close_calls_keep_their_own_entry(self) -> None:
+        """Two calls 8 s apart: each ring takes the entry pressed at its time."""
+
+        log = FakeLog()
+        log.hits = [hit("Viewer only", NOW, log_id="v"), hit("Famiglia Rossi", NOW + 8, log_id="r")]
+        entry = await self.resolver(log).resolve(ring(create_time=NOW + 8))
+        self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
+        log.hits = [hit("Viewer only", NOW, log_id="v")]  # own entry not written yet
+        with self.assertLogs("family_router.directory", level="WARNING"):
+            self.assertIsNone(await self.resolver(log).resolve(ring(create_time=NOW + 8)))
+
     async def test_far_clock_falls_back_to_local_time(self) -> None:
         log = FakeLog()
         log.hits = [hit("Famiglia Rossi", NOW)]
@@ -187,6 +206,60 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
         entry = await self.resolver(log).resolve(ring(create_time=None))
         self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
+
+
+class MissedCallFinderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.now = NOW
+        self.log = FakeLog()
+        self.resolver = DirectoryResolver(self.log, waits=(), clock=lambda: self.now, sleep=no_sleep)
+        self.finder = MissedCallFinder(self.log, self.resolver, clock=lambda: self.now)
+
+    async def test_first_read_only_takes_note(self) -> None:
+        self.log.hits = [hit("Old call", NOW - 30, log_id="old")]
+        self.assertEqual(self.finder.offer([hit("Pushed", NOW, log_id="p")]), [])
+        self.assertEqual(await self.finder.scan(), [])  # baseline: nothing rings
+        self.log.hits.append(hit("Viewer only", NOW + 5, log_id="new"))
+        self.now += 10
+        found = await self.finder.scan()
+        self.assertEqual([e.name for e in found], ["Viewer only"])
+        self.assertEqual(found[0].intercom_id, INTERCOM)
+
+    async def test_claimed_calls_are_skipped(self) -> None:
+        await self.finder.scan()
+        self.log.hits = [hit("Notified", NOW + 1, log_id="n"), hit("Viewer only", NOW + 2, log_id="v")]
+        self.resolver.mark_used("n")  # taken by a notified call
+        self.now += 5
+        self.assertEqual([e.log_id for e in await self.finder.scan()], ["v"])
+        self.assertEqual([e.log_id for e in self.finder.offer(self.log.hits)], ["v"])
+
+    async def test_long_gap_takes_note_again(self) -> None:
+        await self.finder.scan()
+        self.log.error = OSError("console unreachable")
+        self.now += 30
+        self.assertEqual(await self.finder.scan(), [])
+        self.log.error = None
+        self.log.hits = [hit("Missed while offline", NOW + 40, log_id="m")]
+        self.now += 50  # 80 s since the last good read: too old to ring now
+        self.assertEqual(await self.finder.scan(), [])
+        self.assertTrue(self.resolver.is_used("m"))
+
+    async def test_no_gap_limit_when_regular_checks_are_off(self) -> None:
+        finder = MissedCallFinder(self.log, self.resolver, clock=lambda: self.now,
+                                  max_gap=float("inf"))
+        await finder.scan()
+        self.log.hits = [hit("Viewer only", NOW + 300, log_id="v")]
+        self.now += 300  # first read in 5 minutes: still not a fresh start
+        self.assertEqual([e.log_id for e in await finder.scan()], ["v"])
+
+    async def test_missing_permission(self) -> None:
+        self.log.error = ApiError(403)
+        with self.assertLogs("family_router.directory", level="ERROR") as logs:
+            self.assertEqual(await self.finder.scan(), [])
+        self.assertIn("view:system_log", logs.output[0])
+        self.assertTrue(self.resolver.permission_error)
+        self.assertEqual(await self.finder.scan(), [])
+        self.assertEqual(self.log.calls, 1)
 
 
 if __name__ == "__main__":

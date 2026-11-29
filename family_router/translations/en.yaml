@@ -42,6 +42,12 @@ configuration:
   call_timeout_seconds:
     name: Call timeout
     description: Seconds after which a call without end event is closed.
+  log_poll_seconds:
+    name: System log check
+    description: >-
+      Seconds between checks of the Access system log for calls that came
+      without a notification (entries that ring only Intercom Viewers).
+      0 = off; such calls are still caught when the door thumbnail changes.
   log_level:
     name: Log level
     description: debug, info, warning or error.

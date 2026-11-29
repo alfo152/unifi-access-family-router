@@ -42,6 +42,13 @@ configuration:
   call_timeout_seconds:
     name: Timeout chiamata
     description: Secondi dopo i quali una chiamata senza evento di fine viene chiusa.
+  log_poll_seconds:
+    name: Controllo del registro
+    description: >-
+      Secondi tra un controllo e l'altro del registro di sistema di Access,
+      per le chiamate arrivate senza avviso (voci che fanno squillare solo
+      gli Intercom Viewer). 0 = spento; queste chiamate vengono comunque
+      prese quando cambia la foto della porta.
   log_level:
     name: Livello di log
     description: debug, info, warning o error.

@@ -28,9 +28,10 @@ Access → *Interface Designer* → scegli il G3 Intercom → *Directory*:
   `family.name`, oppure metti il nome della voce in `family.directory_names`;
 - aggiungi i **destinatari** di quella famiglia solo alla sua voce: i suoi
   utenti UniFi (app), i suoi Intercom Viewer, eventuali numeri di telefono.
-  Metti **almeno un telefono (utente dell'app)** in ogni voce: Access
-  potrebbe non mandare nessun avviso per una chiamata che fa squillare solo
-  gli Intercom Viewer (da confermare su una G3).
+  Funziona anche una voce che fa squillare **solo gli Intercom Viewer**,
+  ma per quella Access non manda nessun avviso: il router trova la
+  chiamata nel registro di sistema, qualche secondo dopo rispetto alle
+  chiamate che fanno squillare anche un telefono.
 
 Così UniFi stesso fa squillare solo la famiglia giusta nelle app UniFi e
 sugli schermi. Questo progetto fa lo stesso per Apple Casa e Home Assistant:

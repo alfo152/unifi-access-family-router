@@ -25,14 +25,15 @@ Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.
 
-> **Stato:** 0.3.1. La domanda decisiva ha una risposta su un G3 Intercom
-> vero: il `room_id` cambia a ogni chiamata, mentre il **registro di
-> sistema** di Access riporta la voce della rubrica premuta
+> **Stato:** 0.4.0. **Provato su un G3 Intercom vero**: lo smistamento per
+> **nome della voce della rubrica** (letto dal registro di sistema di Access)
+> ha fatto squillare solo la famiglia della voce premuta, 3 pressioni su 3
 > ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)).
-> Dalla 0.3.0 smista per **nome della voce**. Verificato con test automatici e
-> la simulazione di un palazzo con 3 famiglie; il router stesso va ancora
-> provato su hardware vero: leggi i [limiti da conoscere](#limiti-da-conoscere)
-> e fai la [lista di prova](docs/it/testing-checklist.md).
+> La 0.4.0 aggiunge le chiamate alle voci che fanno squillare **solo gli
+> Intercom Viewer**, che non mandano nessun avviso: vengono trovate nel
+> registro di sistema (da confermare su hardware vero). Leggi i
+> [limiti da conoscere](#limiti-da-conoscere) e la
+> [lista di prova](docs/it/testing-checklist.md).
 
 [![Aggiungi il repository a Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
 
@@ -46,15 +47,16 @@ volta la voce B** e
 
 Cosa vogliamo ancora sapere:
 
-- il router fa squillare **solo** la famiglia della voce premuta?
-- quanto tempo passa tra la pressione e lo squillo (legge il registro di
-  sistema subito dopo lo squillo)?
-- la chiamata arriva lo stesso quando una voce fa squillare **solo gli
-  Intercom Viewer** (nessun telefono tra i destinatari)?
+- il router fa squillare **solo** la famiglia della voce premuta (confermato
+  una volta su una G3: altri resoconti sono benvenuti)?
+- quanto tempo passa tra la pressione e lo squillo?
+- una voce che fa squillare **solo gli Intercom Viewer** (nessun telefono
+  tra i destinatari) squilla anche lei, e dopo quanto? La riga del log dice
+  `[no notification: found in the system log]`.
 
 ### Add-on del router
 
-Installa l'add-on (0.3.1 o successivo), dagli un token con **view:device** e
+Installa l'add-on (0.4.0 o successivo), dagli un token con **view:device** e
 **view:system_log**, e metti in `family.name` il nome di una voce della
 rubrica. Con `learn_mode: true` (impostazione di partenza) il log mostra
 ogni chiamata:
@@ -112,11 +114,14 @@ computer che raggiunge la console. Legge soltanto.
 1. Il visitatore sceglie una famiglia nella rubrica del G3 Intercom.
 2. La console manda `access.remote_view` sul WebSocket delle notifiche. Il
    suo `room_id` è un codice di sessione nuovo a ogni chiamata, quindi non
-   dice quale voce è stata premuta.
+   dice quale voce è stata premuta. (Una chiamata a una voce che fa
+   squillare solo gli Intercom Viewer non manda nessun avviso: vedi il
+   punto 3.)
 3. Il router di ogni famiglia legge il **registro di sistema** di Access (API
    ufficiale, `view:system_log`), dove la chiamata è registrata con il nome
    esatto della voce premuta, e lo confronta con il nome della propria voce.
-   Reagisce solo quello giusto:
+   Lì trova anche le chiamate senza avviso, quando cambia la foto della porta
+   o al controllo regolare successivo. Reagisce solo quello giusto:
    - fa scattare l'evento **Doorbell** (campanello) e accende **Call
      active** (chiamata in corso) nel Home Assistant di quella famiglia; il
      HomeKit Bridge di Home Assistant fa squillare l'Apple Casa di quella
@@ -276,6 +281,7 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | `unlock.relock_seconds` | `5` | Secondi in cui la serratura risulta *aperta* prima di tornare *chiusa* (1–60) |
 | `learn_mode` | `false` | Scrive/pubblica la voce premuta in ogni chiamata (nell'add-on: `true`) |
 | `call_timeout_seconds` | `60` | Chiude una chiamata che non ha mai ricevuto l'evento di fine |
+| `log_poll_seconds` | `10` | Secondi tra i controlli del registro per le chiamate senza avviso (voci solo con Intercom Viewer); `0` = spento |
 | `log_level` | `info` | `debug`, `info`, `warning`, `error` |
 
 ## Topic MQTT
@@ -285,7 +291,7 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | Topic | Direzione | Contenuto |
 | --- | --- | --- |
 | `<base>/status` | uscita, retained | `online` / `offline` (Last Will) |
-| `<base>/ring` | uscita | `{"event_type":"ring","request_id","directory_name","room_id","door_name","device_name"}` |
+| `<base>/ring` | uscita | `{"event_type":"ring","request_id","source","directory_name","room_id","door_name","device_name"}` |
 | `<base>/call` | uscita, retained | `ON` / `OFF` |
 | `<base>/call_result` | uscita | `{"event_type":"answered_elsewhere\|unlocked\|rejected\|canceled\|timeout\|expired\|unknown","reason_code","request_id"}` |
 | `<base>/learn` | uscita, retained | Nome della voce e ID dell'ultima chiamata (solo modalità apprendimento) |
@@ -322,10 +328,12 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
   hardware vero. Squilla quando la voce si può leggere dal registro: su una
   G3 vera ci sono voluti fino a 3 s per quasi tutte le pressioni e circa
   10 s per una, quindi il router la cerca per circa 15 s.
-- **Chiamate che fanno squillare solo gli Intercom Viewer**: potrebbero non
-  generare nessuna notifica WebSocket (segnalato su un UA Intercom), quindi
-  il router non le vedrebbe. Metti in ogni voce almeno un telefono (utente
-  dell'app) tra i destinatari.
+- **Chiamate che fanno squillare solo gli Intercom Viewer**: non mandano
+  nessuna notifica WebSocket (confermato su una G3). Il router le trova nel
+  registro di sistema quando cambia la foto della porta (pochi secondi) o al
+  controllo regolare successivo (`log_poll_seconds`, ogni 10 s di base),
+  quindi possono squillare un po' dopo le altre chiamate. Non ancora
+  confermato su hardware vero.
 - **I nomi delle voci** devono essere diversi per ogni famiglia sullo stesso
   citofono.
 - **Apple Casa, squilli automatici**: homebridge-unifi-protect ≥ 8.0 fa

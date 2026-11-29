@@ -25,9 +25,10 @@ Access → *Interface Designer* → select the G3 Intercom → *Directory*:
   (e.g. *Famiglia Rossi*) and use the same text in `family.name`, or put the
   entry name in `family.directory_names`;
 - add that family's **receivers** to its entry only: its UniFi users (app),
-  its Intercom Viewers, phone numbers if wanted. Add **at least one phone
-  (app user)** to each entry: Access may send no notification for a call
-  that only rings Intercom Viewers (still to be confirmed on a G3).
+  its Intercom Viewers, phone numbers if wanted. An entry that rings
+  **only Intercom Viewers** works too, but Access sends no notification for
+  it: the router finds the call in the system log, a few seconds later than
+  calls that also ring a phone.
 
 UniFi itself then rings only the right family in the UniFi apps and on the
 viewers. This project does the same for Apple Home and Home Assistant: right

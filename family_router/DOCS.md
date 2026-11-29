@@ -42,7 +42,9 @@ Install the **Mosquitto broker** add-on and the MQTT integration first.
 
 How it works: the router reads the pressed entry from the Access **system
 log** (official API), right after the ring. `room_id` changes on every call,
-so it is no longer used.
+so it is no longer used. A call to an entry that rings **only Intercom
+Viewers** sends no notification: the router finds it in the system log when
+the door thumbnail changes, or at the next check (`log_poll_seconds`).
 
 ## Options
 
@@ -64,6 +66,7 @@ so it is no longer used.
 | `unlock.actor_name` / `cooldown_seconds` | Name in the Access logs / ignore repeated presses |
 | `unlock.relock_seconds` | Seconds the lock shows *unlocked* before *locked* again |
 | `call_timeout_seconds` | Close a call without end event after this time |
+| `log_poll_seconds` | Seconds between system log checks for calls without a notification (default 10, 0 = off) |
 
 ## Entities
 
@@ -139,7 +142,10 @@ Prima installa l'add-on **Mosquitto broker** e l'integrazione MQTT.
 
 Come funziona: il router legge la voce premuta dal **registro di sistema**
 di Access (API ufficiale), subito dopo lo squillo. Il `room_id` cambia a ogni
-chiamata, quindi non si usa più.
+chiamata, quindi non si usa più. Una chiamata a una voce che fa squillare
+**solo gli Intercom Viewer** non manda nessun avviso: il router la trova nel
+registro di sistema quando cambia la foto della porta, o al controllo
+successivo (`log_poll_seconds`).
 
 ## Opzioni
 
@@ -161,6 +167,7 @@ chiamata, quindi non si usa più.
 | `unlock.actor_name` / `cooldown_seconds` | Nome nel registro di Access / ignora le pressioni ripetute |
 | `unlock.relock_seconds` | Secondi in cui la serratura resta *aperta* prima di tornare *chiusa* |
 | `call_timeout_seconds` | Chiude una chiamata senza evento di fine dopo questo tempo |
+| `log_poll_seconds` | Secondi tra i controlli del registro per le chiamate senza avviso (di base 10, 0 = spento) |
 
 ## Entità
 
