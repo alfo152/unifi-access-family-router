@@ -23,11 +23,11 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.3.0. The key question is answered on a real G3 Intercom:
+> **Status:** 0.3.1. The key question is answered on a real G3 Intercom:
 > `room_id` changes on every call, while the Access **system log** names the
 > pressed directory entry
 > ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)).
-> 0.3.0 routes by **entry name**. Verified with an automated test suite and a
+> Since 0.3.0 it routes by **entry name**. Verified with an automated test suite and a
 > simulated 3-family building; the router itself still needs a run on real
 > hardware: see [Known limitations](#known-limitations) and the
 > [test checklist](docs/testing-checklist.md).
@@ -52,7 +52,7 @@ What we still want to know:
 
 ### Router add-on
 
-Install the add-on (0.3.0 or later), give it a token with **view:device**
+Install the add-on (0.3.1 or later), give it a token with **view:device**
 and **view:system_log**, and set `family.name` to the name of one directory
 entry. With `learn_mode: true` (the default) the log shows every call:
 
@@ -282,9 +282,10 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 ## Known limitations
 
 - **Real hardware**: reading the pressed entry from the system log is
-  confirmed on a G3 Intercom; the router 0.3.0 itself still needs a run on
-  real hardware. It rings after the entry is written to the log, usually
-  within a second or two.
+  confirmed on a G3 Intercom; the router itself still needs a run on
+  real hardware. It rings once the entry can be read from the log: on a
+  real G3 this took up to 3 s for most presses and about 10 s for one, so
+  the router keeps looking for about 15 s.
 - **Calls that only ring Intercom Viewers** may produce no WebSocket
   notification (reported on a UA Intercom), so the router would not see
   them: give every entry at least one phone (app user) among its receivers.

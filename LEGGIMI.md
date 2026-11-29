@@ -25,11 +25,11 @@ Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.
 
-> **Stato:** 0.3.0. La domanda decisiva ha una risposta su un G3 Intercom
+> **Stato:** 0.3.1. La domanda decisiva ha una risposta su un G3 Intercom
 > vero: il `room_id` cambia a ogni chiamata, mentre il **registro di
 > sistema** di Access riporta la voce della rubrica premuta
 > ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)).
-> La 0.3.0 smista per **nome della voce**. Verificato con test automatici e
+> Dalla 0.3.0 smista per **nome della voce**. Verificato con test automatici e
 > la simulazione di un palazzo con 3 famiglie; il router stesso va ancora
 > provato su hardware vero: leggi i [limiti da conoscere](#limiti-da-conoscere)
 > e fai la [lista di prova](docs/it/testing-checklist.md).
@@ -54,7 +54,7 @@ Cosa vogliamo ancora sapere:
 
 ### Add-on del router
 
-Installa l'add-on (0.3.0 o successivo), dagli un token con **view:device** e
+Installa l'add-on (0.3.1 o successivo), dagli un token con **view:device** e
 **view:system_log**, e metti in `family.name` il nome di una voce della
 rubrica. Con `learn_mode: true` (impostazione di partenza) il log mostra
 ogni chiamata:
@@ -318,9 +318,10 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 ## Limiti da conoscere
 
 - **Hardware vero**: la lettura della voce premuta dal registro di sistema
-  è confermata su un G3 Intercom; il router 0.3.0 va ancora provato su
-  hardware vero. Squilla dopo che la voce è scritta nel registro, di solito
-  entro un paio di secondi.
+  è confermata su un G3 Intercom; il router va ancora provato su
+  hardware vero. Squilla quando la voce si può leggere dal registro: su una
+  G3 vera ci sono voluti fino a 3 s per quasi tutte le pressioni e circa
+  10 s per una, quindi il router la cerca per circa 15 s.
 - **Chiamate che fanno squillare solo gli Intercom Viewer**: potrebbero non
   generare nessuna notifica WebSocket (segnalato su un UA Intercom), quindi
   il router non le vedrebbe. Metti in ogni voce almeno un telefono (utente

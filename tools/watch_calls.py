@@ -43,10 +43,13 @@ import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-VERSION = "2.0"
+VERSION = "2.1"
 NOTIFY_PATH = "/api/v1/developer/devices/notifications"
 LOGS_PATH = "/api/v1/developer/system/logs"
 CALL_EVENT = "access.remotecall.request"
+# The entry is sometimes searchable only ~10 s after the press: read the log
+# again at about +0, 1, 2, 3, 4.5, 6, 8, 10, 12.5 and 15.5 s.
+LOOKUP_WAITS = (1.0, 1.0, 1.0, 1.5, 1.5, 2.0, 2.0, 2.5, 3.0)
 DEFAULT_PORT = 12445
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1 << 20
@@ -422,9 +425,9 @@ class EntryLookup:
     """Finds the pressed directory entry of a call in the Access system log."""
 
     def __init__(self, host: str, port: int, token: str, expected: Optional[str] = None,
-                 attempts: int = 12, interval: float = 0.5) -> None:
+                 waits: Tuple[float, ...] = LOOKUP_WAITS) -> None:
         self.host, self.port, self.token, self.expected = host, port, token, expected
-        self.attempts, self.interval = attempts, interval
+        self.waits = waits
         self.denied = False
         self.used: Set[str] = set()
 
@@ -460,7 +463,7 @@ class EntryLookup:
         started = time.monotonic()
         if self.denied:
             return None, 0.0
-        for attempt in range(self.attempts):
+        for attempt in range(len(self.waits) + 1):
             try:
                 hits = self._search(int(since - 30), int(time.time() + 30))
             except PermissionError:
@@ -474,8 +477,8 @@ class EntryLookup:
                 best = min(fresh, key=lambda e: abs(e[1] - since * 1000))
                 self.used.add(best[0])
                 return best[2], time.monotonic() - started
-            if attempt + 1 < self.attempts:
-                time.sleep(self.interval)
+            if attempt < len(self.waits):
+                time.sleep(self.waits[attempt])
         return None, time.monotonic() - started
 
 

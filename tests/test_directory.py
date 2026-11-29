@@ -91,7 +91,7 @@ class ParseTests(unittest.TestCase):
 
 class ResolverTests(unittest.IsolatedAsyncioTestCase):
     def resolver(self, log: FakeLog) -> DirectoryResolver:
-        return DirectoryResolver(log, attempts=5, interval=0.1, clock=lambda: NOW, sleep=no_sleep)
+        return DirectoryResolver(log, waits=(0.1,) * 4, clock=lambda: NOW, sleep=no_sleep)
 
     async def test_finds_the_pressed_entry(self) -> None:
         log = FakeLog()
@@ -110,6 +110,25 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.resolver(log).resolve(ring())
         self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
         self.assertEqual(log.calls, 4)
+
+    async def test_default_schedule_covers_late_entries(self) -> None:
+        """On a real G3 an entry was searchable only ~10 s after the press."""
+
+        from family_router.directory import DEFAULT_WAITS
+
+        self.assertGreaterEqual(sum(DEFAULT_WAITS), 15.0)
+        waited: list[float] = []
+
+        async def record(seconds: float) -> None:
+            waited.append(seconds)
+
+        log = FakeLog()
+        log.hits = [hit("Famiglia Rossi", NOW)]
+        log.appear_after = 7  # visible from the 8th read, ~10 s after the ring
+        resolver = DirectoryResolver(log, clock=lambda: NOW, sleep=record)
+        entry = await resolver.resolve(ring())
+        self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
+        self.assertAlmostEqual(sum(waited), 10.0)
 
     async def test_gives_up_after_the_attempts(self) -> None:
         log = FakeLog()

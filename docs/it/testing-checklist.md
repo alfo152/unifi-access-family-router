@@ -18,8 +18,9 @@ riga per **ciascuna** famiglia.
 
 - [ ] Ogni voce della rubrica, quando viene premuta, scrive il suo nome
       (`entry='Famiglia Rossi'`) e `MATCH` solo nel router della sua famiglia.
-- [ ] La riga compare entro un paio di secondi dalla pressione (il router
-      legge il registro di sistema subito dopo lo squillo).
+- [ ] La riga compare entro pochi secondi dalla pressione (di solito fino
+      a 3 s, a volte circa 10 s). Il log dice dopo quanti secondi la voce è
+      stata trovata: scrivilo nel resoconto.
 - [ ] Una voce che fa squillare **solo gli Intercom Viewer** (nessun
       telefono) squilla lo stesso: se no, aggiungile un telefono tra i
       destinatari e segnalalo in una issue.

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.1 - 2026-11-29
+
+### English
+
+- The pressed entry is looked up for about 15 s instead of 6 s. On a real
+  G3 Intercom the system log entry was searchable within 3 s for most
+  presses but only after about 10 s for one (thanks to Zoltun for the
+  measurements). The router reads the log at about +0, 1, 2, 3, 4.5, 6, 8,
+  10, 12.5 and 15.5 s and logs after how many seconds the entry was found.
+- `tools/watch_calls.py` 2.1 uses the same schedule.
+
+### Italiano
+
+- La voce premuta viene cercata per circa 15 s invece di 6. Su un G3
+  Intercom vero la voce si poteva leggere dal registro entro 3 s per quasi
+  tutte le pressioni, ma per una solo dopo circa 10 s (grazie a Zoltun per
+  le misure). Il router legge il registro a circa +0, 1, 2, 3, 4,5, 6, 8,
+  10, 12,5 e 15,5 s e scrive nel log dopo quanti secondi l'ha trovata.
+- `tools/watch_calls.py` 2.1 usa gli stessi tempi.
+
 ## 0.3.0 - 2026-11-29
 
 ### English

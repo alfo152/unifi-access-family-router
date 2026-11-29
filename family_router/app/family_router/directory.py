@@ -8,8 +8,10 @@ Access system log, available through the official developer API with the
 of type ``directory`` with the exact ``display_name`` of the pressed entry.
 
 When a ring arrives on the notification WebSocket, :class:`DirectoryResolver`
-reads the recent log entries (retrying for a few seconds, because the entry
-is written right after the ring) and returns the matching call.
+reads the recent log entries and returns the matching call. The entry's
+``published`` time is the press time, but on a real G3 Intercom it is not
+always searchable at once: usually within 3 s, sometimes only after about
+10 s. The log is therefore read again with growing pauses for about 15 s.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Iterable, Mapping, Protocol
+from typing import Any, Awaitable, Callable, Iterable, Mapping, Protocol, Sequence
 
 from .events import RingEvent
 
@@ -33,6 +35,10 @@ __all__ = [
 _LOGGER = logging.getLogger(__name__)
 
 CALL_EVENT = "access.remotecall.request"
+
+#: pauses between system log reads: reads at about +0, 1, 2, 3, 4.5, 6, 8,
+#: 10, 12.5 and 15.5 s after the ring
+DEFAULT_WAITS: tuple[float, ...] = (1.0, 1.0, 1.0, 1.5, 1.5, 2.0, 2.0, 2.5, 3.0)
 
 
 def normalize_name(name: str) -> str:
@@ -114,14 +120,12 @@ class DirectoryResolver:
         self,
         source: LogSource,
         *,
-        attempts: int = 12,
-        interval: float = 0.5,
+        waits: Sequence[float] = DEFAULT_WAITS,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._source = source
-        self._attempts = max(1, attempts)
-        self._interval = interval
+        self._waits = tuple(waits)
         self._clock = clock
         self._sleep = sleep
         self._used: deque[str] = deque(maxlen=500)
@@ -153,10 +157,12 @@ class DirectoryResolver:
 
         if self.permission_error:
             return None
-        anchor = _epoch_seconds(ring.create_time) or self._clock()
-        if abs(anchor - self._clock()) > 300:
-            anchor = self._clock()  # clocks too far apart: trust our own
-        for attempt in range(self._attempts):
+        started = self._clock()
+        anchor = _epoch_seconds(ring.create_time) or started
+        if abs(anchor - started) > 300:
+            anchor = started  # clocks too far apart: trust our own
+        attempts = len(self._waits) + 1
+        for attempt in range(attempts):
             now = self._clock()
             try:
                 hits = await self._source.search_system_logs(
@@ -179,15 +185,17 @@ class DirectoryResolver:
                 entry = self._pick(parse_call_entries(hits), ring, anchor)
                 if entry is not None:
                     self._mark_used(entry.log_id)
-                    _LOGGER.debug(
-                        "Ring %s: entry '%s' found after %d attempt(s)",
+                    _LOGGER.info(
+                        "Ring %s: entry '%s' found in the system log after %.1f s "
+                        "(%d read(s))",
                         ring.request_id,
                         entry.name,
+                        max(0.0, self._clock() - started),
                         attempt + 1,
                     )
                     return entry
-            if attempt + 1 < self._attempts:
-                await self._sleep(self._interval)
+            if attempt < len(self._waits):
+                await self._sleep(self._waits[attempt])
         _LOGGER.warning(
             "Ring %s: the pressed directory entry was not found in the system log",
             ring.request_id,

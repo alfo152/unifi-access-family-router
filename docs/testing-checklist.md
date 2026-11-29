@@ -17,8 +17,9 @@ for **each** family.
 
 - [ ] Each directory entry, when pressed, logs its own name
       (`entry='Famiglia Rossi'`) and `MATCH` only in its family's router.
-- [ ] The log line appears within a couple of seconds of the press (the
-      router reads the system log right after the ring).
+- [ ] The log line appears within a few seconds of the press (usually up
+      to 3 s, sometimes about 10 s). The log says after how many seconds the
+      entry was found: please include it in your report.
 - [ ] An entry that rings **only Intercom Viewers** (no phone) still rings:
       if not, add a phone receiver to it and report it in an issue.
 
