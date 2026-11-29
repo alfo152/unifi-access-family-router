@@ -9,7 +9,7 @@ Entities created in the family's own Home Assistant:
 * ``lock``          <door>        (one per door, for Apple Home through the
   Home Assistant HomeKit Bridge: HomeKit asks for authentication before a
   lock opens remotely)
-* ``sensor``        Last ring room_id (diagnostic, only in learn mode)
+* ``sensor``        Last ring entry (diagnostic, only in learn mode)
 
 The Doorbell event entity only ever fires ``ring`` so it can be used as
 ``linked_doorbell_sensor`` by the Home Assistant HomeKit Bridge.
@@ -113,9 +113,9 @@ def discovery_messages(config: Config, topics: Topics) -> list[Publish]:
             "sensor",
             "learn",
             {
-                "name": "Last ring room_id",
+                "name": "Last ring entry",
                 "state_topic": topics.learn,
-                "value_template": "{{ value_json.room_id }}",
+                "value_template": "{{ value_json.directory_name or 'unknown' }}",
                 "json_attributes_topic": topics.learn,
                 "entity_category": "diagnostic",
                 "icon": "mdi:school",

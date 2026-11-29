@@ -57,16 +57,21 @@ body:
       label: Number of directory entries on the intercom / Numero di voci nella rubrica del citofono
       placeholder: "3"
   - type: dropdown
-    id: distinct_room_id
+    id: entry_names
     attributes:
-      label: Does each directory entry show a different room_id? / Ogni voce della rubrica mostra un room_id diverso?
-      description: This is the most important question. / È la domanda più importante.
+      label: Does the log show the name of the pressed directory entry? / Il log mostra il nome della voce della rubrica premuta?
+      description: This is the most important question (the "entry=" part of each call). / È la domanda più importante (la parte "entry=" di ogni chiamata).
       options:
-        - Yes, every entry has its own room_id / Sì, ogni voce ha il suo room_id
-        - No, different entries show the same room_id / No, voci diverse mostrano lo stesso room_id
+        - Yes, every call shows the right entry / Sì, ogni chiamata mostra la voce giusta
+        - No, the entry is not found in the system log / No, la voce non viene trovata nel registro di sistema
         - Not tested yet / Non ancora provato
     validations:
       required: true
+  - type: input
+    id: delay
+    attributes:
+      label: Delay between the press and the ring (seconds, roughly) / Ritardo tra la pressione e lo squillo (secondi, circa)
+      placeholder: "1"
   - type: checkboxes
     id: works
     attributes:

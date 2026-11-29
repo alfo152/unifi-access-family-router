@@ -1,27 +1,56 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-11-29
 
 ### English
 
-- Testers: new two-minute check for users of
-  [hass-unifi-access](https://github.com/imhotep/hass-unifi-access) 3.0.17+,
-  whose doorbell event now shows `room_id` and `guard_ids`.
-- Every check now calls **entry A twice and entry B once**, to find out
-  whether `room_id` is fixed per directory entry or new for every call.
-- `tools/watch_calls.py` 1.2: says so when every call had a new `room_id`
-  instead of reporting OK.
+- **Calls are routed by directory entry name.** A G3 owner confirmed on real
+  hardware that `room_id` changes on every call (it is a session id), while
+  the Access system log names the pressed entry
+  ([imhotep/hass-unifi-access#243](https://github.com/imhotep/hass-unifi-access/issues/243)).
+  Right after each ring the router reads the system log (official API,
+  `POST /api/v1/developer/system/logs`) and rings only if the pressed entry
+  is this family's.
+- **Simplest setup**: without other rules the family name is the entry name.
+  New option `family.directory_names` (add-on: `family.directory_names`) for
+  an entry with another name, or several entries. Case and extra spaces are
+  ignored.
+- The token now also needs **`view:system_log`**. `--check` tests it.
+- Learn mode shows the pressed entry (`entry='…'`) and a ready-made
+  `family.directory_names` line; the learn sensor is now *Last ring entry*.
+- The ring MQTT message carries `directory_name`.
+- A call that ends before its entry is found does not ring.
+- `room_ids` and `door_guard_ids` still load but are obsolete (a warning is
+  logged for `room_ids`).
+- `tools/watch_calls.py` 2.0 shows the pressed entry of every call (token
+  with `view:device` and `view:system_log`).
+- Docs, test checklist and test report form updated in English and Italian.
 
 ### Italiano
 
-- Tester: nuova prova in 2 minuti per chi usa
-  [hass-unifi-access](https://github.com/imhotep/hass-unifi-access) 3.0.17+,
-  il cui evento campanello ora mostra `room_id` e `guard_ids`.
-- Ogni prova ora chiama **due volte la voce A e una volta la voce B**, per
-  capire se `room_id` è fisso per voce della rubrica o nuovo a ogni
-  chiamata.
-- `tools/watch_calls.py` 1.2: lo segnala quando ogni chiamata ha un
-  `room_id` nuovo, invece di dire OK.
+- **Le chiamate vengono smistate per nome della voce della rubrica.** Un
+  possessore di G3 ha confermato su hardware vero che il `room_id` cambia a
+  ogni chiamata (è un codice di sessione), mentre il registro di sistema di
+  Access riporta la voce premuta
+  ([imhotep/hass-unifi-access#243](https://github.com/imhotep/hass-unifi-access/issues/243)).
+  Subito dopo ogni squillo il router legge il registro di sistema (API
+  ufficiale, `POST /api/v1/developer/system/logs`) e squilla solo se la voce
+  premuta è di questa famiglia.
+- **Configurazione più semplice**: senza altre regole il nome della famiglia
+  è il nome della voce. Nuova opzione `family.directory_names` (add-on:
+  `family.directory_names`) per una voce con un altro nome, o più voci.
+  Maiuscole e spazi in più non contano.
+- Il token ora serve anche con **`view:system_log`**. `--check` lo verifica.
+- La modalità apprendimento mostra la voce premuta (`entry='…'`) e una riga
+  `family.directory_names` già pronta; il sensore diventa *Last ring entry*.
+- Il messaggio MQTT dello squillo contiene `directory_name`.
+- Una chiamata che finisce prima che la sua voce venga trovata non squilla.
+- `room_ids` e `door_guard_ids` si caricano ancora ma sono superati (per
+  `room_ids` compare un avviso nel log).
+- `tools/watch_calls.py` 2.0 mostra la voce premuta in ogni chiamata (token
+  con `view:device` e `view:system_log`).
+- Guide, lista di prova e modulo di resoconto aggiornati in inglese e
+  italiano.
 
 ## 0.2.0 - 2026-11-27
 

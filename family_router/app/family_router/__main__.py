@@ -3,7 +3,7 @@
 Examples::
 
     python -m family_router --config config.yaml           # run
-    python -m family_router --config config.yaml --learn   # discover room_ids
+    python -m family_router --config config.yaml --learn   # show the pressed entries
     python -m family_router --config config.yaml --check   # test token + list doors
     python -m family_router --fingerprint 192.168.1.1      # print TLS pin
 """
@@ -16,6 +16,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from typing import Sequence
 
 from . import __version__
@@ -99,7 +100,7 @@ async def _list_doors(config: Config) -> int:
 async def _check(config: Config) -> int:
     """Validate the token against the WebSocket (view:device) and doors API."""
 
-    from .access_api import AccessClient
+    from .access_api import AccessApiError, AccessClient
     from .websocket import WebSocketError, WebSocketHandshakeError
 
     print(f"Configuration OK for family '{config.family.name}' ({config.family.id}).")
@@ -114,6 +115,25 @@ async def _check(config: Config) -> int:
         return 2
     await ws.close(timeout=1.0)
     print("OK   notifications WebSocket (view:device)")
+    if config.family.match.directory_names or config.learn_mode:
+        now = int(time.time())
+        try:
+            await client.search_system_logs(now - 3600, now + 60, page_size=1)
+        except AccessApiError as exc:
+            print(f"FAIL system log (view:system_log): {exc}", file=sys.stderr)
+            print(
+                "Hint: add the 'view:system_log' permission to the token: it tells which "
+                "directory entry was pressed.",
+                file=sys.stderr,
+            )
+            return 2
+        except (OSError, asyncio.TimeoutError) as exc:
+            print(f"FAIL system log: {exc or exc.__class__.__name__}", file=sys.stderr)
+            return 2
+        print("OK   system log (view:system_log)")
+        names = ", ".join(f"'{n}'" for n in config.family.match.directory_names)
+        if names:
+            print(f"Rings for the directory entry {names}.")
     result = await _list_doors(config)
     if result != 0 and not config.unlock.enabled:
         print("Note: doors are only needed when 'unlock.enabled' is true.")

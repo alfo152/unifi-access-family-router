@@ -11,11 +11,10 @@ access:
   tls_fingerprint: ""
 
 family:
+  # EN: the name of this family's entry in the intercom directory
+  # IT: il nome della voce di questa famiglia nella rubrica del citofono
   name: "Famiglia Rossi"
   id: rossi
-  match:
-    room_ids:
-      - "WR-PASTE-FROM-LEARN-MODE"
 
 mqtt:
   host: mosquitto          # EN: service name in the stack / IT: nome del servizio nel pacchetto

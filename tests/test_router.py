@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import unittest
 
 from family_router.events import parse_message
@@ -42,6 +43,22 @@ class RouterTests(unittest.TestCase):
     def dispatch(self, raw: str) -> dict[str, list[Publish]]:
         event = parse_message(raw)
         return {name: router.handle(event) for name, router in self.families.items()}
+
+    def test_directory_name_rule(self) -> None:
+        router = FamilyRouter(
+            make_config(family={"id": "family_r", "name": "Famiglia Rossi", "match": {}}),
+            clock=self.clock,
+        )
+        base = parse_message(ring_message("WR-e4388386be1d-random1", "d1"))
+        self.assertEqual(router.matches(base), (False, "pressed entry unknown (not found in the system log)"))
+        other = replace(base, directory_name="Famiglia Bianchi")
+        self.assertEqual(router.matches(other), (False, "entry 'Famiglia Bianchi' is another family's"))
+        mine = replace(base, directory_name="famiglia  ROSSI")
+        self.assertEqual(router.matches(mine), (True, "entry 'famiglia  ROSSI'"))
+        out = router.handle(mine)
+        self.assertIn("access_family_router/family_r/ring", topics_of(out))
+        payload = json.loads(next(m.payload for m in out if m.topic.endswith("/ring")))
+        self.assertEqual(payload["directory_name"], "famiglia  ROSSI")
 
     def test_only_called_family_rings(self) -> None:
         for room, expected in ((ROOM_A, "a"), (ROOM_B, "b"), (ROOM_C, "c")):
@@ -156,14 +173,17 @@ class RouterTests(unittest.TestCase):
 
         cfg = parse_config({**raw_config(family={"match": {}}), "learn_mode": True}, env={})
         router = FamilyRouter(cfg, clock=self.clock)
+        self.assertTrue(router.needs_directory)
+        ring = replace(parse_message(ring_message(ROOM_B, "r1")), directory_name="Interno 3")
         with self.assertLogs("family_router.router", level="WARNING") as logs:
-            out = router.handle(parse_message(ring_message(ROOM_B, "r1")))
+            out = router.handle(ring)
         self.assertEqual(topics_of(out), ["access_family_router/family_a/learn"])
         info = json.loads(out[0].payload)
-        self.assertEqual(info["room_id"], ROOM_B)
+        self.assertEqual((info["directory_name"], info["room_id"]), ("Interno 3", ROOM_B))
         self.assertFalse(info["matched"])
         self.assertTrue(out[0].retain)
-        self.assertIn(ROOM_B, logs.output[0])
+        self.assertIn("entry='Interno 3'", logs.output[0])
+        self.assertIn('family.directory_names "Interno 3"', logs.output[0])
 
         # learn mode with a rule: still rings and reports a match
         cfg = parse_config({**raw_config(), "learn_mode": True}, env={})

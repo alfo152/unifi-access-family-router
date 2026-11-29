@@ -10,8 +10,8 @@ sua Apple Casa: squilla solo la famiglia che il visitatore ha chiamato.**
 UniFi Access fa scegliere al visitatore una famiglia nella rubrica del
 citofono, ma le integrazioni per la casa smart sanno solo che "qualcuno ha
 suonato". Questo progetto ascolta le **API ufficiali di UniFi Access**, legge
-quale voce della rubrica è stata chiamata (`room_id`) e fa squillare **solo
-quella famiglia**:
+quale voce della rubrica è stata premuta (dal registro di sistema di Access) e
+fa squillare **solo quella famiglia**:
 
 - 🍎 **Apple Casa**: campanello con anteprima e video dal vivo, più una
   serratura per ogni porta, tramite il HomeKit Bridge di Home Assistant
@@ -25,63 +25,57 @@ Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.
 
-> **Stato:** 0.2.0. Verificato con test automatici basati sulla
-> documentazione ufficiale delle API di UniFi Access (v4.2.16) e con la
-> simulazione di un palazzo con 3 famiglie. Non ancora confermato su un G3
-> Intercom vero: leggi i [limiti da conoscere](#limiti-da-conoscere) e fai
-> la [lista di prova](docs/it/testing-checklist.md) sul tuo impianto.
+> **Stato:** 0.3.0. La domanda decisiva ha una risposta su un G3 Intercom
+> vero: il `room_id` cambia a ogni chiamata, mentre il **registro di
+> sistema** di Access riporta la voce della rubrica premuta
+> ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)).
+> La 0.3.0 smista per **nome della voce**. Verificato con test automatici e
+> la simulazione di un palazzo con 3 famiglie; il router stesso va ancora
+> provato su hardware vero: leggi i [limiti da conoscere](#limiti-da-conoscere)
+> e fai la [lista di prova](docs/it/testing-checklist.md).
 
 [![Aggiungi il repository a Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
 
 ## 🧪 Cerco tester
 
 Hai un **G3 Intercom** (o Intercom) con **UniFi Access** e almeno due voci
-in rubrica? Scegli la prova più veloce qui sotto, chiama **due volte la voce
-A e una volta la voce B** e
+in rubrica? Fai una delle prove qui sotto, premi **due volte la voce A e una
+volta la voce B** e
 [manda un resoconto](https://github.com/alfo152/unifi-access-family-router/issues/new?template=test_report.yml)
-(anche in italiano).
+(anche in italiano). Togli token e password da quello che incolli.
 
-La risposta più utile in assoluto: **la stessa voce mantiene lo stesso
-`room_id`, e una voce diversa ne ha uno diverso?** La stessa domanda per i
-`door_guard_ids` (i destinatari della chiamata) è il piano B: se ogni
-famiglia ha i suoi destinatari, potrebbero bastare per distinguere le
-famiglie. Togli token e password da quello che incolli.
+Cosa vogliamo ancora sapere:
 
-### Prova in 2 minuti se usi già l'integrazione UniFi Access
-
-Usi già [hass-unifi-access](https://github.com/imhotep/hass-unifi-access)
-da HACS? Dalla **versione 3.0.17** il suo evento campanello mostra
-`room_id` e `guard_ids` per i citofoni: non servono né questo router né
-script.
-
-1. In HACS aggiorna **UniFi Access** alla 3.0.17 o successiva e riavvia
-   Home Assistant.
-2. Dal citofono chiama la **voce A**, poi **di nuovo la voce A**, poi la
-   **voce B**.
-3. Mentre ogni chiamata squilla, apri *Strumenti per sviluppatori → Stati*,
-   cerca `doorbell` e annota `room_id` e `guard_ids` negli attributi
-   dell'entità campanello del citofono. Spariscono quando la chiamata
-   finisce.
-4. Dicci se sono **uguali nelle due chiamate alla voce A** e **diversi per
-   la voce B**.
+- il router fa squillare **solo** la famiglia della voce premuta?
+- quanto tempo passa tra la pressione e lo squillo (legge il registro di
+  sistema subito dopo lo squillo)?
+- la chiamata arriva lo stesso quando una voce fa squillare **solo gli
+  Intercom Viewer** (nessun telefono tra i destinatari)?
 
 ### Add-on del router
 
-Installa l'add-on, lascia `learn_mode: true` e fai le stesse tre chiamate.
-Con le impostazioni di partenza (nessun ID di famiglia, apertura spenta) il
-router scrive solo righe `LEARN:` nel log: non squilla nulla e non apre
-nessuna porta.
+Installa l'add-on (0.3.0 o successivo), dagli un token con **view:device** e
+**view:system_log**, e metti in `family.name` il nome di una voce della
+rubrica. Con `learn_mode: true` (impostazione di partenza) il log mostra
+ogni chiamata:
+
+```text
+LEARN: ring on … entry='Famiglia Rossi' … -> MATCH
+```
+
+L'apertura resta spenta finché non la accendi tu, quindi nessuna porta viene
+aperta.
 
 ### Verifica in 5 minuti senza Home Assistant
 
-Niente Home Assistant, Homebridge o MQTT? Lo script
-[`tools/watch_calls.py`](tools/watch_calls.py) risponde alla stessa domanda
-con solo Python 3.8+ su un computer che raggiunge la console. Ascolta e
-basta.
+Niente Home Assistant, Homebridge o MQTT? [`tools/watch_calls.py`](tools/watch_calls.py)
+mostra la voce premuta in ogni chiamata, con il solo Python 3.8+ su un
+computer che raggiunge la console. Legge soltanto.
 
 1. In UniFi Access: *Settings → General → Advanced → API Token*
-   (Impostazioni → Generali → Avanzate), crea un token con il solo permesso
-   **view:device** (non può aprire porte; cancellalo dopo la prova).
+   (Impostazioni → Generali → Avanzate), crea un token con i soli permessi
+   **view:device** e **view:system_log** (non può aprire porte; cancellalo
+   dopo la prova).
 2. Scarica e avvia lo script:
 
    ```sh
@@ -89,11 +83,11 @@ basta.
    python3 watch_calls.py IP_DELLA_CONSOLE --lang it
    ```
 
-   Su Windows al posto di `python3` scrivi `py`. Se il computer è in
-   italiano i messaggi sono già in italiano anche senza `--lang it`.
+   Su Windows usa `py` al posto di `python3`. Su un computer in italiano
+   i messaggi sono già in italiano anche senza `--lang it`.
 
-3. Incolla il token quando lo chiede, dal citofono chiama due volte la voce
-   A e una volta la voce B, premi **Ctrl+C** e condividi il riepilogo (non
+3. Incolla il token quando lo chiede, premi due volte la voce A e una volta
+   la voce B sul citofono, premi **Ctrl+C** e condividi il riepilogo (non
    contiene il token).
 
 ---
@@ -104,10 +98,10 @@ basta.
                  Scale (in comune)                       Famiglia A (privato)
   ┌───────────────────────────────────────┐   ┌──────────────────────────────────────┐
   │ G3 Intercom ── rubrica: A / B / C     │   │ family-router (token A)              │
-  │      │                                │   │   room_id == A ? ──► broker MQTT A   │
+  │      │                                │   │   voce == "A" ? ──► broker MQTT A    │
   │ Console UniFi (Access + Protect) ─────┼──►│                          │           │
-  │   WebSocket access.remote_view        │   │   Home Assistant A ◄─────┘           │
-  │   { room_id: "WR-…A…", request_id }   │   │   (evento campanello, porte)         │
+  │   1. WebSocket access.remote_view     │   │   Home Assistant A ◄─────┘           │
+  │   2. registro: premuta la voce "A"    │   │   (evento campanello, porte)         │
   │                                       │   │    └─► HomeKit Bridge ─► Apple Casa A│
   │                                       │   │        (squillo, video, serrature)   │
   │                                       │   │   Homebridge A ─► Apple Casa A (voce)│
@@ -116,10 +110,13 @@ basta.
 ```
 
 1. Il visitatore sceglie una famiglia nella rubrica del G3 Intercom.
-2. La console manda `access.remote_view` sul WebSocket delle notifiche.
-   Contiene il `room_id` della voce chiamata (la versione webhook no).
-3. Il router di ogni famiglia confronta il `room_id` con la propria
-   configurazione. Reagisce solo quello giusto:
+2. La console manda `access.remote_view` sul WebSocket delle notifiche. Il
+   suo `room_id` è un codice di sessione nuovo a ogni chiamata, quindi non
+   dice quale voce è stata premuta.
+3. Il router di ogni famiglia legge il **registro di sistema** di Access (API
+   ufficiale, `view:system_log`), dove la chiamata è registrata con il nome
+   esatto della voce premuta, e lo confronta con il nome della propria voce.
+   Reagisce solo quello giusto:
    - fa scattare l'evento **Doorbell** (campanello) e accende **Call
      active** (chiamata in corso) nel Home Assistant di quella famiglia; il
      HomeKit Bridge di Home Assistant fa squillare l'Apple Casa di quella
@@ -138,11 +135,12 @@ basta.
 
 ## Funzioni
 
-- Smistamento con il `room_id` (voce della rubrica), con regole facoltative
-  su `door_guard_ids` e sugli ID dei citofoni `device_ids`; `ring_all` per i
-  palazzi con una sola famiglia.
-- **Modalità apprendimento** per scoprire il `room_id` di ogni voce della
-  rubrica.
+- Smistamento per **nome della voce della rubrica** (di base il nome della
+  famiglia), letto dal registro di sistema di Access; regola facoltativa
+  sugli ID dei citofoni `device_ids`; `ring_all` per i palazzi con una sola
+  famiglia.
+- **Modalità apprendimento**: il log mostra la voce premuta in ogni chiamata
+  e se corrisponde.
 - MQTT discovery per Home Assistant: `event` Doorbell (`device_class:
   doorbell`, usabile come `linked_doorbell_sensor` di HomeKit), `event` Call
   result, `binary_sensor` Call active, sensore diagnostico per
@@ -199,14 +197,13 @@ basta.
    # pacchetto Docker: docker compose run --rm router --fingerprint 192.168.50.1
    ```
 
-4. **Modalità apprendimento**: avvia con `learn_mode: true`, dal citofono
-   chiama una volta ogni voce della rubrica, copia il `room_id` della *tua*
-   famiglia dal log (o dal sensore *Last ring room_id*) in
-   `family.match.room_ids` (nell'add-on: `family.room_ids`), poi metti
-   `learn_mode: false` e riavvia. Nel log trovi una riga per ogni chiamata:
-   `LEARN: ring … room_id=WR-… -> no match`. Se tutte le voci danno lo
-   stesso `room_id`, usa `door_guard_ids` (i destinatari della chiamata) e
-   segnalalo su GitHub.
+4. **Nome della voce**: metti in `family.name` il nome della tua voce della
+   rubrica (oppure elencalo in `family.match.directory_names`; nell'add-on:
+   `family.directory_names`). Con `learn_mode: true` premi la tua voce: il
+   log (e il sensore *Last ring entry*) mostra `entry='…' -> MATCH`. Poi
+   metti `learn_mode: false` e riavvia. Se il log dice che la voce non è
+   stata trovata, controlla il permesso `view:system_log` e segnalalo su
+   GitHub.
 5. **Porte** (facoltativo): la modalità apprendimento scrive anche una riga
    pronta per ogni porta, per esempio
    `LEARN: door 'Portone' -> door_id … (add-on: unlock.doors "Portone=…")`.
@@ -258,10 +255,10 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | `access.token` | – | Token API di questa famiglia. Variabile d'ambiente alternativa: `FAMILY_ROUTER_ACCESS_TOKEN` |
 | `access.tls_fingerprint` | `""` | SHA-256 del certificato della console (ammessi i due punti). **Consigliato** |
 | `access.verify_ssl` / `access.ca_file` | `false` / `""` | Verifica con una CA al posto dell'impronta |
-| `family.name` / `family.id` | – | Nome mostrato / id nei topic (`a-z`, `0-9`, `_`; ricavato dal nome se vuoto) |
-| `family.match.room_ids` | `[]` | `room_id` delle voci di questa famiglia |
-| `family.match.door_guard_ids` | `[]` | Squilla se uno di questi ID è tra i `door_guard_ids` |
+| `family.name` / `family.id` | – | Nome / id nei topic (`a-z`, `0-9`, `_`; ricavato dal nome se vuoto). Senza altre regole, `name` è anche il nome della voce della rubrica |
+| `family.match.directory_names` | `[]` | Nomi delle voci della rubrica di questa famiglia (maiuscole e spazi in più non contano) |
 | `family.match.device_ids` | `[]` | Reagisce solo a questi citofoni |
+| `family.match.room_ids` / `door_guard_ids` | `[]` | Regole superate per le vecchie configurazioni (il `room_id` cambia a ogni chiamata) |
 | `family.match.ring_all` | `false` | Squilla a ogni chiamata (palazzo con una sola famiglia) |
 | `mqtt.host` / `mqtt.port` | – / `1883` | Il broker della famiglia. Add-on: vuoto = broker di Home Assistant |
 | `mqtt.username` / `mqtt.password` | `""` | Credenziali del broker |
@@ -277,7 +274,7 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | `unlock.actor_name` | `<nome> (family router)` | Nome mostrato nel registro di Access |
 | `unlock.cooldown_seconds` | `3` | Ignora le pressioni ripetute (per porta) |
 | `unlock.relock_seconds` | `5` | Secondi in cui la serratura risulta *aperta* prima di tornare *chiusa* (1–60) |
-| `learn_mode` | `false` | Scrive/pubblica gli ID di ogni chiamata |
+| `learn_mode` | `false` | Scrive/pubblica la voce premuta in ogni chiamata (nell'add-on: `true`) |
 | `call_timeout_seconds` | `60` | Chiude una chiamata che non ha mai ricevuto l'evento di fine |
 | `log_level` | `info` | `debug`, `info`, `warning`, `error` |
 
@@ -288,10 +285,10 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | Topic | Direzione | Contenuto |
 | --- | --- | --- |
 | `<base>/status` | uscita, retained | `online` / `offline` (Last Will) |
-| `<base>/ring` | uscita | `{"event_type":"ring","request_id","room_id","door_name","device_name"}` |
+| `<base>/ring` | uscita | `{"event_type":"ring","request_id","directory_name","room_id","door_name","device_name"}` |
 | `<base>/call` | uscita, retained | `ON` / `OFF` |
 | `<base>/call_result` | uscita | `{"event_type":"answered_elsewhere\|unlocked\|rejected\|canceled\|timeout\|expired\|unknown","reason_code","request_id"}` |
-| `<base>/learn` | uscita, retained | ID dell'ultima chiamata (solo modalità apprendimento) |
+| `<base>/learn` | uscita, retained | Nome della voce e ID dell'ultima chiamata (solo modalità apprendimento) |
 | `<base>/unlock/<porta>/set` | entrata | `PRESS` o `UNLOCK` apre; `LOCK` aggiorna solo lo stato; i messaggi retained sono ignorati e cancellati |
 | `<base>/unlock/<porta>/state` | uscita, retained | `LOCKED` / `UNLOCKED` / `JAMMED` |
 | `<base>/unlock/<porta>/result` | uscita | `{"ok":true,"door":"portone","time":…}` oppure `{"ok":false,"door":…,"error":…}` |
@@ -305,10 +302,12 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 ## Sicurezza
 
 - **Un token API per famiglia**, solo con i permessi necessari:
-  `view:device` (notifiche) e, solo se vuoi aprire le porte, `view:space` +
-  `edit:space`. Mai un account admin.
-- Ogni token vede le notifiche del citofono (quale voce è stata chiamata e
-  quando), ma ogni router agisce solo sulle chiamate della sua famiglia.
+  `view:device` (notifiche), `view:system_log` (voce premuta) e, solo se vuoi
+  aprire le porte, `view:space` + `edit:space`. Mai un account admin.
+- Ogni token vede le notifiche e **tutto il registro di sistema** di Access
+  (chiamate di tutte le famiglie, aperture, attività degli amministratori).
+  Ogni router agisce solo sulle chiamate della sua famiglia, ma dai ogni
+  token solo alla sua famiglia.
 - **Fissa il certificato della console** (`access.tls_fingerprint`).
 - Il comando di apertura passa dal broker della famiglia: **disattiva
   l'accesso anonimo** e usa una password per ogni client (il pacchetto
@@ -318,14 +317,16 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 
 ## Limiti da conoscere
 
-- **Hardware vero**: il significato di `room_id` è dedotto dalla
-  documentazione ufficiale delle API (l'endpoint *Trigger Doorbell*
-  identifica una voce della rubrica con `room_name`). Catture pubbliche da
-  un lettore G2 Pro mostrano valori come `WR-<MAC del dispositivo>-<casuale>`
-  diversi tra una chiamata e l'altra, quindi `room_id` potrebbe nascere a
-  ogni chiamata: chiamare due volte la stessa voce lo chiarisce. Se non è
-  fisso per voce, la regola di riserva è `door_guard_ids` (i destinatari
-  della chiamata).
+- **Hardware vero**: la lettura della voce premuta dal registro di sistema
+  è confermata su un G3 Intercom; il router 0.3.0 va ancora provato su
+  hardware vero. Squilla dopo che la voce è scritta nel registro, di solito
+  entro un paio di secondi.
+- **Chiamate che fanno squillare solo gli Intercom Viewer**: potrebbero non
+  generare nessuna notifica WebSocket (segnalato su un UA Intercom), quindi
+  il router non le vedrebbe. Metti in ogni voce almeno un telefono (utente
+  dell'app) tra i destinatari.
+- **I nomi delle voci** devono essere diversi per ogni famiglia sullo stesso
+  citofono.
 - **Apple Casa, squilli automatici**: homebridge-unifi-protect ≥ 8.0 fa
   squillare HomeKit a *ogni* pressione del citofono, e il suo interruttore
   `Doorbell.Mute` zittisce anche gli squilli comandati via MQTT (verificato

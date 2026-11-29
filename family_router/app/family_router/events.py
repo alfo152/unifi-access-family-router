@@ -5,11 +5,14 @@ Source: official UniFi Access API reference, section 11.1
 
 Only the two doorbell events are used:
 
-* ``access.remote_view``         - a doorbell call starts (contains ``room_id``)
+* ``access.remote_view``         - a doorbell call starts
 * ``access.remote_view.change``  - the call ends (``reason_code``)
 
-The webhook event ``access.doorbell.incoming`` does *not* carry ``room_id``,
-which is why the WebSocket is used.
+``room_id`` in ``access.remote_view`` is a per-call WebRTC session id
+(``WR-<intercom MAC>-<random>``, confirmed on a real G3 Intercom): it does
+not say which directory entry was pressed. The entry name is looked up in
+the Access system log instead (see :mod:`family_router.directory`) and
+stored in ``directory_name``.
 """
 
 from __future__ import annotations
@@ -54,6 +57,9 @@ class RingEvent:
     door_name: str = ""
     floor_name: str = ""
     create_time: int | None = None
+    #: name and id of the directory entry, filled in from the system log
+    directory_name: str = ""
+    directory_id: str = ""
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 

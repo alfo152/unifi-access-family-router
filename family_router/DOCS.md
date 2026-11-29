@@ -11,31 +11,38 @@ own** Home Assistant.
 The console administrator gives each family:
 
 - the console IP;
-- an Access **API token** for this family (`view:device`, plus `view:space` and
-  `edit:space` if you want to open doors);
+- an Access **API token** for this family (`view:device` and
+  `view:system_log`, plus `view:space` and `edit:space` if you want to open
+  doors);
+- the **name of this family's entry** in the intercom directory;
 - the **MAC** of the G3 Intercom (only for homebridge-unifi-protect).
 
 Details: <https://github.com/alfo152/unifi-access-family-router/blob/main/docs/unifi-setup.md>
 
 Install the **Mosquitto broker** add-on and the MQTT integration first.
 
-## First start (learn mode)
+## First start
 
-1. Fill in `access.host`, `access.token` and `family.name`. Leave
-   `learn_mode` on and `family.room_ids` empty.
+1. Fill in `access.host`, `access.token` and `family.name`. Write the name
+   **exactly as your entry in the intercom directory** (for example
+   `Famiglia Rossi`; upper/lower case does not matter).
 2. Start the add-on and open the **Log** tab.
-3. Call each directory entry once from the intercom. The log shows:
+3. Press your entry on the intercom. The log shows:
 
    ```text
-   LEARN: ring on … room_id=WR-… -> no match
+   LEARN: ring on … entry='Famiglia Rossi' … -> MATCH
    LEARN: door 'UCG-Max - GF - Portone' -> door_id 0ed545f8-… (add-on: unlock.doors "Portone=0ed545f8-…")
    ```
 
-4. Put **your** family's `room_id` in `family.room_ids`.
-5. To open doors: turn `unlock.enabled` on and add one line per door to
+   If it says `no match`, copy the name it shows into `family.directory_names`.
+4. To open doors: turn `unlock.enabled` on and add one line per door to
    `unlock.doors`, copied from the log, e.g. `Portone=0ed545f8-…`,
    `Cancello=a8f2c6d1-…` (up to 10).
-6. Turn `learn_mode` off, restart. From now on only your calls ring.
+5. When it works, turn `learn_mode` off and restart.
+
+How it works: the router reads the pressed entry from the Access **system
+log** (official API), right after the ring. `room_id` changes on every call,
+so it is no longer used.
 
 ## Options
 
@@ -44,9 +51,10 @@ Install the **Mosquitto broker** add-on and the MQTT integration first.
 | `access.host` / `access.port` | Console IP / `12445` |
 | `access.token` | This family's API token |
 | `access.tls_fingerprint` | SHA-256 of the console certificate (recommended) |
-| `family.name` / `family.id` | Name / topic id (derived from the name if empty) |
-| `family.room_ids` | `room_id`s of this family's entries (from learn mode) |
-| `family.door_guard_ids` / `family.device_ids` | Optional extra rules |
+| `family.name` / `family.id` | Directory entry name / topic id (derived from the name if empty) |
+| `family.directory_names` | Only if the entry has another name, or the family has several entries |
+| `family.device_ids` | Optional: only calls from these intercoms |
+| `family.room_ids` / `family.door_guard_ids` | Obsolete rules, kept for old configurations |
 | `family.ring_all` | Ring on every call (single-family building only) |
 | `mqtt.*` | Leave `host` empty to use the Home Assistant broker |
 | `homebridge.enabled` / `camera_mac` / `topic_prefix` | Trigger the homebridge-unifi-protect doorbell |
@@ -61,7 +69,7 @@ Install the **Mosquitto broker** add-on and the MQTT integration first.
 
 Device **Intercom - *family name***: *Doorbell* (event), *Call result*
 (event), *Call active* (binary sensor), per door a button and a lock (e.g.
-*Unlock Portone* and *Portone*), *Last ring room_id* (learn mode).
+*Unlock Portone* and *Portone*), *Last ring entry* (learn mode).
 
 ## Apple Home
 
@@ -99,31 +107,39 @@ Home Assistant **di ogni famiglia**.
 Chi gestisce la console dà a ogni famiglia:
 
 - l'IP della console;
-- un **token API** di Access per questa famiglia (`view:device`, più
-  `view:space` ed `edit:space` se vuoi aprire le porte);
+- un **token API** di Access per questa famiglia (`view:device` e
+  `view:system_log`, più `view:space` ed `edit:space` se vuoi aprire le
+  porte);
+- il **nome della voce di questa famiglia** nella rubrica del citofono;
 - il **MAC** del G3 Intercom (solo per homebridge-unifi-protect).
 
 Dettagli: <https://github.com/alfo152/unifi-access-family-router/blob/main/docs/it/unifi-setup.md>
 
 Prima installa l'add-on **Mosquitto broker** e l'integrazione MQTT.
 
-## Primo avvio (modalità apprendimento)
+## Primo avvio
 
-1. Compila `access.host`, `access.token` e `family.name`. Lascia acceso
-   `learn_mode` e vuoto `family.room_ids`.
+1. Compila `access.host`, `access.token` e `family.name`. Scrivi il nome
+   **esattamente come la tua voce nella rubrica del citofono** (per esempio
+   `Famiglia Rossi`; maiuscole e minuscole non contano).
 2. Avvia l'add-on e apri la scheda **Registro**.
-3. Dal citofono chiama una volta ogni voce della rubrica. Il registro mostra:
+3. Premi la tua voce sul citofono. Il registro mostra:
 
    ```text
-   LEARN: ring on … room_id=WR-… -> no match
+   LEARN: ring on … entry='Famiglia Rossi' … -> MATCH
    LEARN: door 'UCG-Max - GF - Portone' -> door_id 0ed545f8-… (add-on: unlock.doors "Portone=0ed545f8-…")
    ```
 
-4. Metti il `room_id` della **tua** famiglia in `family.room_ids`.
-5. Per aprire le porte: accendi `unlock.enabled` e aggiungi in
+   Se c'è scritto `no match`, copia il nome che compare in
+   `family.directory_names`.
+4. Per aprire le porte: accendi `unlock.enabled` e aggiungi in
    `unlock.doors` una riga per porta, copiata dal registro, per esempio
    `Portone=0ed545f8-…`, `Cancello=a8f2c6d1-…` (fino a 10).
-6. Spegni `learn_mode` e riavvia. Da ora squillano solo le tue chiamate.
+5. Quando funziona, spegni `learn_mode` e riavvia.
+
+Come funziona: il router legge la voce premuta dal **registro di sistema**
+di Access (API ufficiale), subito dopo lo squillo. Il `room_id` cambia a ogni
+chiamata, quindi non si usa più.
 
 ## Opzioni
 
@@ -132,9 +148,10 @@ Prima installa l'add-on **Mosquitto broker** e l'integrazione MQTT.
 | `access.host` / `access.port` | IP della console / `12445` |
 | `access.token` | Token API di questa famiglia |
 | `access.tls_fingerprint` | SHA-256 del certificato della console (consigliato) |
-| `family.name` / `family.id` | Nome / id nei topic (ricavato dal nome se vuoto) |
-| `family.room_ids` | `room_id` delle voci di questa famiglia (dalla modalità apprendimento) |
-| `family.door_guard_ids` / `family.device_ids` | Regole extra facoltative |
+| `family.name` / `family.id` | Nome della voce in rubrica / id nei topic (ricavato dal nome se vuoto) |
+| `family.directory_names` | Solo se la voce ha un altro nome, o la famiglia ha più voci |
+| `family.device_ids` | Facoltativo: solo le chiamate da questi citofoni |
+| `family.room_ids` / `family.door_guard_ids` | Regole superate, tenute per le vecchie configurazioni |
 | `family.ring_all` | Squilla a ogni chiamata (solo palazzo con una famiglia) |
 | `mqtt.*` | Lascia vuoto `host` per usare il broker di Home Assistant |
 | `homebridge.enabled` / `camera_mac` / `topic_prefix` | Fa squillare il campanello di homebridge-unifi-protect |
@@ -150,7 +167,7 @@ Prima installa l'add-on **Mosquitto broker** e l'integrazione MQTT.
 Dispositivo **Intercom - *nome famiglia***: *Doorbell* (evento campanello),
 *Call result* (evento esito), *Call active* (chiamata in corso), per ogni
 porta un pulsante e una serratura (per esempio *Unlock Portone* e
-*Portone*), *Last ring room_id* (solo modalità apprendimento).
+*Portone*), *Last ring entry* (solo modalità apprendimento).
 
 ## Apple Casa
 

@@ -20,12 +20,19 @@ Done once, by whoever manages the shared console in the stairwell.
 
 Access → *Interface Designer* → select the G3 Intercom → *Directory*:
 
-- create one entry per family (name and dial number);
+- create one entry per family (name and dial number). The **entry name** is
+  what each family's router looks for: name the entry like the family
+  (e.g. *Famiglia Rossi*) and use the same text in `family.name`, or put the
+  entry name in `family.directory_names`;
 - add that family's **receivers** to its entry only: its UniFi users (app),
-  its Intercom Viewers, phone numbers if wanted.
+  its Intercom Viewers, phone numbers if wanted. Add **at least one phone
+  (app user)** to each entry: Access may send no notification for a call
+  that only rings Intercom Viewers (still to be confirmed on a G3).
 
 UniFi itself then rings only the right family in the UniFi apps and on the
-viewers. This project does the same for Apple Home and Home Assistant.
+viewers. This project does the same for Apple Home and Home Assistant: right
+after each ring it reads the pressed entry from the Access system log
+(`room_id` cannot be used: it changes on every call).
 
 ## 3. One API token per family
 
@@ -35,7 +42,11 @@ The PDF of the official API reference can be downloaded from the same page.
 | Token name | Permissions | Used for |
 | --- | --- | --- |
 | `family-router-a` | `view:device` | calls (required) |
+| | + `view:system_log` | which directory entry was pressed (required) |
 | | + `view:space`, `edit:space` | only if family A opens doors (buttons and lock tiles) |
+
+Each token can read the whole system log of Access (calls of every family,
+door openings, admin activity): give it only to the family it belongs to.
 
 Repeat for every family. The token is shown **once**: give it to that family
 only. Revoke it if the family moves out.

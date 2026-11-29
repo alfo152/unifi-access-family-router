@@ -11,9 +11,11 @@ access:
   host: 192.168.50.1
   port: 12445
   # EN: Access > Settings > General > Advanced > API Token. Permissions:
-  #     view:device (required) + view:space and edit:space (only to open doors).
+  #     view:device and view:system_log (required) + view:space and edit:space
+  #     (only to open doors).
   # IT: Access > Impostazioni > Generali > Avanzate > API Token. Permessi:
-  #     view:device (obbligatorio) + view:space ed edit:space (solo per aprire).
+  #     view:device e view:system_log (obbligatori) + view:space ed edit:space
+  #     (solo per aprire).
   token: "PASTE-THE-FAMILY-TOKEN-HERE"
   # EN: SHA-256 of the console certificate (python -m family_router
   #     --fingerprint 192.168.50.1). Strongly recommended.
@@ -22,18 +24,23 @@ access:
   tls_fingerprint: ""
 
 family:
+  # EN: write the name exactly as this family's entry in the intercom
+  #     directory: it rings only when that entry is pressed (the router reads
+  #     the pressed entry from the Access system log).
+  # IT: scrivi il nome esattamente come la voce di questa famiglia nella
+  #     rubrica del citofono: squilla solo quando viene premuta quella voce
+  #     (il router legge la voce premuta dal registro di sistema di Access).
   name: "Famiglia Rossi"
   id: rossi
   match:
-    # EN: room_id of this family's directory entry (from learn mode).
-    # IT: room_id della voce di questa famiglia in rubrica (dalla modalità
-    #     apprendimento).
-    room_ids:
-      - "WR-e4388386be1d-3YSCjtuV5VuyfLT46mUXnnY2q5KQfKxX"
+    # EN: only if the entry has another name, or the family has several.
+    # IT: solo se la voce ha un altro nome, o la famiglia ne ha più di una.
+    directory_names: []
     # EN: optional extra rules / IT: regole extra facoltative
-    door_guard_ids: []   # EN: receiver IDs / IT: ID dei destinatari
     device_ids: []       # EN: only these intercoms / IT: solo questi citofoni
     ring_all: false      # EN: single-family building only / IT: solo palazzo con una famiglia
+    # EN: obsolete: room_id changes on every call / IT: superato: room_id cambia a ogni chiamata
+    room_ids: []
 
 mqtt:
   host: 192.168.60.10    # EN: the family's own broker / IT: il broker della famiglia

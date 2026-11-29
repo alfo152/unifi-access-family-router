@@ -3,15 +3,17 @@ configuration:
     name: Console UniFi Access
     description: >-
       host = IP della console con UniFi Access, port = 12445,
-      token = token API di questa famiglia (view:device; più view:space ed
-      edit:space per l'apertura), tls_fingerprint = impronta SHA-256 del
+      token = token API di questa famiglia (view:device e view:system_log;
+      più view:space ed edit:space per l'apertura), tls_fingerprint = impronta SHA-256 del
       certificato della console (consigliata).
   family:
     name: Famiglia
     description: >-
-      nome/id di questa famiglia e le regole che riconoscono le sue
-      chiamate: room_ids (dalla modalità apprendimento), facoltativi
-      door_guard_ids, device_ids, ring_all (solo edifici monofamiliari).
+      name = nome della voce di questa famiglia nella rubrica del citofono
+      (per esempio Famiglia Rossi): squilla solo quando viene premuta quella
+      voce. directory_names = solo se la voce ha un altro nome (o sono più
+      di una). Facoltativi: device_ids (solo questi citofoni), ring_all (solo
+      edifici monofamiliari). room_ids è superato (cambia a ogni chiamata).
   mqtt:
     name: Broker MQTT
     description: >-
@@ -34,9 +36,9 @@ configuration:
   learn_mode:
     name: Modalità apprendimento
     description: >-
-      Registra il room_id di ogni chiamata. Chiama una volta ogni voce della
-      rubrica, copia il room_id di questa famiglia in family.room_ids, poi
-      disattiva la modalità.
+      Scrive nel log la voce della rubrica di ogni chiamata e se corrisponde a
+      questa famiglia. Utile per controllare il nome della voce; spegnila
+      quando funziona.
   call_timeout_seconds:
     name: Timeout chiamata
     description: Secondi dopo i quali una chiamata senza evento di fine viene chiusa.

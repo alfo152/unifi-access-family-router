@@ -23,6 +23,7 @@ watch_calls = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(watch_calls)
 
 TOKEN = "token-view-device"
+WS_ONLY = "token-notifications-only"
 ROOM_A = "WR-e4388386be1d-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 ROOM_B = "WR-e4388386be1d-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 
@@ -65,35 +66,45 @@ class PureFunctionTests(unittest.TestCase):
         self.assertEqual(redacted["data"]["channel"], "<redacted>")
         self.assertEqual(redacted["data"]["room_id"], ROOM_A)
 
-    def recorder(self) -> "watch_calls.Recorder":
-        return watch_calls.Recorder(out=io.StringIO())
+    def recorder(self, entries: list[str | None] | None = None, denied: bool = False,
+                 lang: str = "en") -> "watch_calls.Recorder":
+        """A recorder whose system-log lookup returns ``entries`` in order."""
 
-    def test_verdict_stable_per_entry(self) -> None:
-        rec = self.recorder()
-        rec.handle(ring_message(ROOM_A, "r1"))
+        if entries is None and not denied:
+            return watch_calls.Recorder(out=io.StringIO(), lang=lang)
+        names = iter(entries or [])
+
+        def lookup(since: float) -> tuple[str | None, float]:
+            return (None, 0.0) if denied else (next(names), 0.4)
+
+        return watch_calls.Recorder(out=io.StringIO(), lang=lang, lookup=lookup,
+                                    denied=lambda: denied)
+
+    def test_entries_from_the_system_log(self) -> None:
+        rec = self.recorder(["Famiglia Rossi", "Famiglia Rossi", "Famiglia Bianchi"])
+        rec.handle(ring_message("WR-x-1", "r1"))
         rec.handle(end_message("r1", 105))
-        rec.handle(ring_message(ROOM_A, "r2"))
-        rec.handle(ring_message(ROOM_B, "r3"))
+        rec.handle(ring_message("WR-x-2", "r2"))
+        rec.handle(ring_message("WR-x-3", "r3"))
+        out = rec.out.getvalue()
+        self.assertIn('entry="Famiglia Rossi"  (found in the system log after 0.4 s)', out)
+        self.assertIn("END   room_id=WR-x-1  reason=timed out (105)", out)
         summary = rec.summary()
-        self.assertIn("Calls seen: 3, different room_id: 2", summary)
+        self.assertIn('Entries seen: "Famiglia Rossi" x2, "Famiglia Bianchi" x1', summary)
+        self.assertIn("room_id changes on every call", summary)
         self.assertIn("Result: OK", summary)
-        self.assertIn(f"END   room_id={ROOM_A}  reason=timed out (105)", rec.out.getvalue())
 
-    def test_verdict_new_room_every_call(self) -> None:
-        # every call a new room_id: either per-call ids or no repeated entry
-        rec = self.recorder()
-        rec.handle(ring_message(ROOM_A, "r1"))
-        rec.handle(ring_message(ROOM_B, "r2"))
-        summary = rec.summary()
-        self.assertIn("Calls seen: 2, different room_id: 2", summary)
-        self.assertIn("Every call had a different room_id", summary)
-        self.assertNotIn("Result: OK", summary)
-
-    def test_verdict_same_room(self) -> None:
-        rec = self.recorder()
-        rec.handle(ring_message(ROOM_A, "r1"))
-        rec.handle(ring_message(ROOM_A, "r2"))
-        self.assertIn("does NOT work", rec.summary())
+    def test_entry_not_found_or_denied(self) -> None:
+        rec = self.recorder([None, None])
+        rec.handle(ring_message("WR-x-1", "r1"))
+        rec.handle(ring_message("WR-x-2", "r2"))
+        self.assertIn("entry not found in the system log", rec.out.getvalue())
+        self.assertIn("please report it", rec.summary())
+        rec = self.recorder(denied=True)
+        rec.handle(ring_message("WR-x-1", "r1"))
+        rec.handle(ring_message("WR-x-2", "r2"))
+        self.assertEqual(rec.out.getvalue().count("view:system_log"), 1)  # shown once
+        self.assertIn("view:system_log", rec.summary())
 
     def test_verdict_one_and_none(self) -> None:
         rec = self.recorder()
@@ -101,25 +112,33 @@ class PureFunctionTests(unittest.TestCase):
         rec.handle(ring_message(ROOM_A, "r1"))
         self.assertIn("Only one call seen", rec.summary())
 
+    def test_parse_entries(self) -> None:
+        hits = [
+            {"_id": "a", "_source": {"event": {"type": "access.remotecall.request", "published": 5000},
+                                     "target": [{"type": "UA-G3-Intercom", "id": "x"},
+                                                {"type": "directory", "display_name": "Rossi"}]}},
+            {"_id": "b", "_source": {"event": {"type": "access.door.unlock", "published": 6000},
+                                     "target": [{"type": "directory", "display_name": "No"}]}},
+        ]
+        self.assertEqual(watch_calls.parse_entries(hits), [("a", 5000, "Rossi")])
+        self.assertEqual(watch_calls.parse_entries(None), [])
+
     def test_italian_summary(self) -> None:
-        rec = watch_calls.Recorder(out=io.StringIO(), lang="it")
+        rec = self.recorder(lang="it")
         self.assertIn("Nessuna chiamata vista", rec.summary())
-        rec.handle(ring_message(ROOM_A, "r1"))
+        rec = self.recorder(["Rossi", "Rossi", "Bianchi"], lang="it")
+        rec.handle(ring_message("WR-x-1", "r1"))
         self.assertIn("Vista una sola chiamata", rec.summary())
-        rec.handle(ring_message(ROOM_B, "r2"))
-        self.assertIn("Ogni chiamata ha un room_id diverso", rec.summary())
-        rec.handle(ring_message(ROOM_A, "r3"))
+        rec.handle(ring_message("WR-x-2", "r2"))
+        rec.handle(ring_message("WR-x-3", "r3"))
         summary = rec.summary()
         self.assertIn("=== Riepilogo ===", summary)
-        self.assertIn("Chiamate viste: 3, room_id diversi: 2", summary)
+        self.assertIn('Voci viste: "Rossi" x2, "Bianchi" x1', summary)
         self.assertIn("Risultato: OK", summary)
         self.assertIn("non contiene token", summary)
         # the CALL lines are data: the same in every language
-        self.assertIn(f"CALL  room_id={ROOM_A}", rec.out.getvalue())
-        rec = watch_calls.Recorder(out=io.StringIO(), lang="it")
-        rec.handle(ring_message(ROOM_A, "r1"))
-        rec.handle(ring_message(ROOM_A, "r2"))
-        self.assertIn("NON funziona", rec.summary())
+        self.assertIn("CALL  room_id=WR-x-1", rec.out.getvalue())
+        self.assertIn('voce="Rossi"', rec.out.getvalue())
 
     def test_messages_cover_both_languages(self) -> None:
         en, it = watch_calls.MESSAGES["en"], watch_calls.MESSAGES["it"]
@@ -159,7 +178,9 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         from .ws_fake import NodeAccessServer
 
         self.cert = SelfSignedCert()
-        self.server = NodeAccessServer(self.cert, {TOKEN: ["view:device"]})
+        self.server = NodeAccessServer(
+            self.cert, {TOKEN: ["view:device", "view:system_log"], WS_ONLY: ["view:device"]}
+        )
         await self.server.start()
 
     async def asyncTearDown(self) -> None:
@@ -184,8 +205,13 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         connected = await self.server.wait_event(lambda e: e["event"] == "connected", timeout=10)
         self.assertEqual(connected["token"], TOKEN)
         self.assertTrue(connected["ua"].startswith("watch-calls/"))
+        await self.server.log_call("Famiglia Rossi")
+        mark = len(self.server.events)
         await self.server.broadcast(ring_message(ROOM_A, "r1"))
         await self.server.broadcast(end_message("r1", 106))
+        await self.server.wait_event(self.log_search, start=mark, timeout=10)
+        await asyncio.sleep(0.3)
+        await self.server.log_call("Famiglia Bianchi")
         # A notification split into WebSocket fragments, and a server ping.
         text = ring_message(ROOM_B, "r2")
         await self.server.send(cmd="fragmented", parts=[text[:50], text[50:120], text[120:]])
@@ -198,27 +224,54 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"END   room_id={ROOM_A}  reason=rejected (106)", out)
         self.assertIn(f"CALL  room_id={ROOM_B}", out)
         self.assertIn("Calls seen: 2, different room_id: 2", out)
+        self.assertIn('entry="Famiglia Rossi"', out)
+        self.assertIn('Entries seen: "Famiglia Rossi" x1, "Famiglia Bianchi" x1', out)
+        self.assertIn("Result: OK", out)
         self.assertNotIn(TOKEN, out + err)
         closed = await self.server.wait_event(lambda e: e["event"] == "closed")
         self.assertEqual(closed["code"], 1000)
 
+    @staticmethod
+    def log_search(event: dict[str, object]) -> bool:
+        return event["event"] == "http" and str(event.get("path", "")).startswith(
+            "/api/v1/developer/system/logs")
+
     async def test_ctrl_c_prints_summary(self) -> None:
         proc = await self.spawn()
         await self.server.wait_event(lambda e: e["event"] == "connected", timeout=10)
+        await self.server.log_call("Famiglia Rossi")
         await self.server.broadcast(ring_message(ROOM_A, "r1"))
+        await self.server.wait_event(self.log_search, timeout=10)
         await asyncio.sleep(0.5)
         proc.send_signal(signal.SIGINT)
         code, out, err = await self.finish(proc)
         self.assertEqual(code, 0, err)
         self.assertIn("Only one call seen", out)
+        self.assertIn('entry="Famiglia Rossi"', out)
+
+    async def test_token_without_system_log(self) -> None:
+        proc = await self.spawn("--duration", "3", token=WS_ONLY)
+        await self.server.wait_event(lambda e: e["event"] == "connected", timeout=10)
+        await self.server.log_call("Famiglia Rossi")
+        await self.server.broadcast(ring_message(ROOM_A, "r1"))
+        code, out, err = await self.finish(proc)
+        self.assertEqual(code, 0, err)
+        self.assertIn("add the view:system_log permission", out)
+        self.assertNotIn('entry="', out)
 
     async def test_italian_session(self) -> None:
         proc = await self.spawn("--duration", "3", "--lang", "it")
         await self.server.wait_event(lambda e: e["event"] == "connected", timeout=10)
+        await self.server.log_call("Rossi")
+        mark = len(self.server.events)
         await self.server.broadcast(ring_message(ROOM_A, "r1"))
+        await self.server.wait_event(self.log_search, start=mark, timeout=10)
+        await asyncio.sleep(0.3)
+        await self.server.log_call("Bianchi")
         await self.server.broadcast(ring_message(ROOM_B, "r2"))
         code, out, err = await self.finish(proc)
         self.assertEqual(code, 0, err)
+        self.assertIn('Voci viste: "Rossi" x1, "Bianchi" x1', out)
         self.assertIn("Certificato SHA-256: ", out)
         self.assertIn("Collegato.", out)
         self.assertIn("Si ferma da solo tra 3 s.", out)

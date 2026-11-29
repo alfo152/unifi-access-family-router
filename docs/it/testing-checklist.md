@@ -8,20 +8,24 @@ riga per **ciascuna** famiglia.
 ## Preparazione
 
 - [ ] `python -m family_router --config config.yaml --check` (o il log
-      dell'add-on all'avvio) mostra `OK notifications WebSocket` per ogni
-      famiglia.
+      dell'add-on all'avvio) mostra `OK notifications WebSocket` e
+      `OK system log` per ogni famiglia.
 - [ ] `access.tls_fingerprint` è impostato (nel log nessun avviso
       "NOT verified").
 - [ ] Il broker MQTT rifiuta un client senza password.
 
 ## Modalità apprendimento
 
-- [ ] Ogni voce della rubrica, chiamata una volta, scrive un `room_id`
-      **diverso**.
-- [ ] Ogni famiglia ha in `family.room_ids` solo il proprio `room_id`.
+- [ ] Ogni voce della rubrica, quando viene premuta, scrive il suo nome
+      (`entry='Famiglia Rossi'`) e `MATCH` solo nel router della sua famiglia.
+- [ ] La riga compare entro un paio di secondi dalla pressione (il router
+      legge il registro di sistema subito dopo lo squillo).
+- [ ] Una voce che fa squillare **solo gli Intercom Viewer** (nessun
+      telefono) squilla lo stesso: se no, aggiungile un telefono tra i
+      destinatari e segnalalo in una issue.
 
-Se due voci mostrano lo stesso `room_id`, usa invece `door_guard_ids`
-(elencano i destinatari della chiamata) e segnalalo in una issue.
+Se il registro dice che la voce non è stata trovata nel registro di sistema,
+controlla il permesso `view:system_log` del token e segnalalo in una issue.
 
 ## Chiamate
 

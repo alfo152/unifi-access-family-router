@@ -14,13 +14,15 @@ import logging
 import ssl
 import time
 from collections import deque
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Protocol
 
 from .aiotools import with_timeout
 from .config import Config, DoorConfig
+from .directory import DirectoryResolver
 from .discovery import discovery_filter, discovery_messages
-from .events import parse_message
+from .events import CallEnded, RingEvent, parse_message
 from .mqtt import Message, MqttClient, Will
 from .router import FamilyRouter, Publish
 
@@ -98,6 +100,7 @@ class Service:
         expiry_interval: float = 2.0,
         mqtt_initial_backoff: float = 1.0,
         mqtt_max_backoff: float = 30.0,
+        resolver: DirectoryResolver | None = None,
     ) -> None:
         self.config = config
         self.router = FamilyRouter(config, clock=clock)
@@ -111,6 +114,13 @@ class Service:
 
             access = AccessClient(config.access)
         self.access: AccessLike = access
+        if resolver is None and self.router.needs_directory and hasattr(
+            access, "search_system_logs"
+        ):
+            resolver = DirectoryResolver(access)  # type: ignore[arg-type]
+        self._resolver = resolver
+        self._pending: dict[str, "asyncio.Task[None]"] = {}
+        self._ended_early: set[str] = set()
         self._mqtt_factory = mqtt_factory or self._default_mqtt_factory
         self._queue: deque[tuple[float, Publish]] = deque()
         self._queue_event = asyncio.Event()
@@ -163,7 +173,43 @@ class Service:
     # ------------------------------------------------------------ handlers
 
     async def _on_access_message(self, raw: str | bytes) -> None:
-        self._enqueue(self.router.handle(parse_message(raw)))
+        event = parse_message(raw)
+        if isinstance(event, RingEvent) and self._resolver is not None:
+            if event.request_id not in self._pending and not self.router.has_seen(
+                event.request_id
+            ):
+                # The system log lookup takes a moment: never block the socket.
+                self._pending[event.request_id] = asyncio.create_task(
+                    self._resolve_and_route(event), name=f"resolve-{event.request_id}"
+                )
+            return
+        if isinstance(event, CallEnded) and event.request_id in self._pending:
+            self._ended_early.add(event.request_id)
+            return
+        self._enqueue(self.router.handle(event))
+
+    async def _resolve_and_route(self, ring: RingEvent) -> None:
+        assert self._resolver is not None
+        try:
+            entry = await self._resolver.resolve(ring)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - route without the entry name
+            _LOGGER.exception("Error while looking up the pressed directory entry")
+            entry = None
+        finally:
+            self._pending.pop(ring.request_id, None)
+        if entry is not None:
+            ring = replace(ring, directory_name=entry.name, directory_id=entry.entry_id)
+        if ring.request_id in self._ended_early:
+            self._ended_early.discard(ring.request_id)
+            _LOGGER.info(
+                "Call %s (entry '%s') ended before it could be routed: not ringing",
+                ring.request_id,
+                ring.directory_name or "?",
+            )
+            return
+        self._enqueue(self.router.handle(ring))
 
     def _on_access_state(self, connected: bool) -> None:
         self.access_connected = connected
@@ -400,6 +446,22 @@ class Service:
             self.config.family.id,
             " in LEARN MODE" if self.config.learn_mode else "",
         )
+        match = self.config.family.match
+        if match.directory_names:
+            _LOGGER.info(
+                "Ringing for the directory entr%s %s%s",
+                "y" if len(match.directory_names) == 1 else "ies",
+                ", ".join(f"'{name}'" for name in match.directory_names),
+                " (the family name: set 'family.directory_names' if your entry is "
+                "called differently)"
+                if self.config.family.directory_from_name
+                else "",
+            )
+        if match.room_ids:
+            _LOGGER.warning(
+                "'room_ids' is deprecated: room_id changes on every call on a real G3 "
+                "Intercom. Use 'family.directory_names' (the name of your directory entry)."
+            )
         tasks = [
             asyncio.create_task(self._mqtt_loop(), name="mqtt-loop"),
             asyncio.create_task(
@@ -417,4 +479,6 @@ class Service:
                 task.result()
             raise RuntimeError("a service task stopped unexpectedly")
         finally:
-            await _cancel_and_wait(tasks + helpers, timeout=10.0)
+            await _cancel_and_wait(
+                tasks + helpers + list(self._pending.values()), timeout=10.0
+            )

@@ -19,8 +19,8 @@ Do every step in **this family's** Home Assistant and Apple Home.
 
 ## Before you start
 
-- The router runs for this family with `learn_mode` off and its `room_ids`
-  set: Home Assistant shows the device **Intercom - *family name*** with the
+- The router runs for this family and rings for its directory entry
+  (`family.name` or `family.directory_names`): Home Assistant shows the device **Intercom - *family name*** with the
   **Doorbell** event.
 - The official **UniFi Protect** integration is set up with this family's
   local user, and the G3 Intercom camera is there (for example
@@ -97,7 +97,7 @@ switched on. It never rings; open it to **talk**.
 
 - **Nothing rings**: in **Developer tools → States**, call your family and
   check that `event.…_doorbell` changes. If not, the problem is in the router
-  (`room_ids`, learn mode), not in HomeKit.
+  (entry name, `view:system_log` permission, learn mode), not in HomeKit.
 - **It rings but there is no video**: try another stream of the camera, e.g.
   `camera.g3_intercom_medium`.
 - **No QR code**: look in 🔔 **Notifications**.

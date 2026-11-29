@@ -53,12 +53,29 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "without 'https://'"):
             make_config(access={"host": "https://192.168.1.1"})
 
-    def test_match_required_unless_learn(self) -> None:
-        with self.assertRaisesRegex(ConfigError, "learn_mode"):
-            make_config(family={"match": {}})
+    def test_family_name_is_the_default_entry_name(self) -> None:
+        """No rule at all: the family name is the name of its directory entry."""
+
+        cfg = make_config(family={"name": "Famiglia Rossi", "match": {}})
+        self.assertEqual(cfg.family.match.directory_names, ("Famiglia Rossi",))
+        self.assertTrue(cfg.family.directory_from_name)
+        self.assertFalse(cfg.family.match.is_empty)
         cfg = parse_config({**raw_config(family={"match": {}}), "learn_mode": True}, env={})
         self.assertTrue(cfg.learn_mode)
-        self.assertTrue(cfg.family.match.is_empty)
+        self.assertTrue(cfg.family.directory_from_name)
+
+    def test_directory_names(self) -> None:
+        cfg = make_config(family={"name": "Rossi", "match": {"directory_names": ["Interno 3"]}})
+        self.assertEqual(cfg.family.match.directory_names, ("Interno 3",))
+        self.assertFalse(cfg.family.directory_from_name)
+        # add-on options: the list sits directly under 'family'
+        raw = raw_config(family={"name": "Rossi", "directory_names": ["Rossi", "Studio"]})
+        raw["family"].pop("match", None)
+        cfg = parse_config(raw, env={})
+        self.assertEqual(cfg.family.match.directory_names, ("Rossi", "Studio"))
+        # an explicit old rule disables the family-name default
+        cfg = make_config(family={"name": "Rossi", "match": {"room_ids": ["WR-x"]}})
+        self.assertEqual(cfg.family.match.directory_names, ())
 
     def test_flat_match_keys(self) -> None:
         """Home Assistant add-on options put the rules directly under 'family'."""
@@ -253,8 +270,7 @@ class ConfigTests(unittest.TestCase):
             js = os.path.join(tmp, "options.json")
             with open(js, "w", encoding="utf-8") as fh:
                 json.dump(raw_config(family={"match": {}}), fh)
-            with self.assertRaises(ConfigError):
-                load_config(js, env={})
+            self.assertTrue(load_config(js, env={}).family.directory_from_name)
             self.assertTrue(load_config(js, env={}, force_learn=True).learn_mode)
 
             empty = os.path.join(tmp, "empty.yaml")

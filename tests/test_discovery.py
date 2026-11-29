@@ -61,7 +61,7 @@ class DiscoveryTests(unittest.TestCase):
         learn = data[f"homeassistant/sensor/{node}/learn/config"]
         assert learn is not None
         self.assertEqual(learn["entity_category"], "diagnostic")
-        self.assertEqual(learn["value_template"], "{{ value_json.room_id }}")
+        self.assertEqual(learn["value_template"], "{{ value_json.directory_name or 'unknown' }}")
 
     def test_single_door_lock_entity(self) -> None:
         cfg = make_config(unlock={"enabled": True, "door_id": "d1"})

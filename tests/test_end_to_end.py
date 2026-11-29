@@ -1,15 +1,20 @@
 """End-to-end simulation of a 3-family building.
 
 Real components: our AccessClient (TLS + pinned certificate + WebSocket +
-REST), our MQTT client, the full Service. Doubles: the UniFi console
-(Node 'ws' library, same port for WebSocket and REST, per-token
-permissions) and one separate MQTT broker per family.
+REST + system log), our MQTT client, the full Service. Doubles: the UniFi
+console (Node 'ws' library, same port for WebSocket and REST, per-token
+permissions, a system log that names the pressed directory entry) and one
+separate MQTT broker per family.
+
+As on a real G3 Intercom, ``room_id`` is a new random session id on every
+call: each family recognises its calls by the directory entry name only.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 import unittest
 from typing import Any
 
@@ -36,10 +41,11 @@ FAMILIES = {
     "c": {"room": ROOM_C, "token": "tok-c", "unlock": False},
 }
 SCOPES = {
-    "tok-a": ["view:device", "view:space", "edit:space"],
-    "tok-b": ["view:device", "view:space", "edit:space"],
-    "tok-c": ["view:device"],  # family C: notifications only, no unlock right
+    "tok-a": ["view:device", "view:system_log", "view:space", "edit:space"],
+    "tok-b": ["view:device", "view:system_log", "view:space", "edit:space"],
+    "tok-c": ["view:device", "view:system_log"],  # family C: no unlock right
 }
+SECOND_INTERCOM = "e4388386be2e"
 
 
 def topic(name: str, leaf: str) -> str:
@@ -82,8 +88,8 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
                     "token": fam["token"],
                     "tls_fingerprint": self.cert.fingerprint,
                 },
-                "family": {"name": f"Famiglia {name.upper()}", "id": f"family_{name}",
-                           "match": {"room_ids": [fam["room"]]}},
+                # no match rule: the family name is the directory entry name
+                "family": {"name": f"Famiglia {name.upper()}", "id": f"family_{name}"},
                 "mqtt": {"host": "127.0.0.1", "port": broker.port,
                          "username": f"router-{name}", "password": "pw", "keepalive": 5},
                 "homebridge": {"enabled": True, "camera_mac": MAC},
@@ -118,8 +124,17 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
         messages = self.brokers[name].messages(topic(name, leaf))
         return messages[-1].payload.decode() if messages else None
 
-    async def ring(self, room: str, request_id: str) -> None:
-        await self.console.broadcast(ring_message(room, request_id))
+    async def ring(
+        self, entry: str, request_id: str, *, log: bool = True, device: str = "e4388386be1d"
+    ) -> None:
+        """A visitor presses ``entry``: system log entry + WebSocket notification."""
+
+        if log:
+            await self.console.log_call(entry, device_id=device)
+        session = f"WR-{device}-{request_id}x{time.monotonic_ns() % 100000}"
+        await self.console.broadcast(
+            ring_message(session, request_id, device_id=device, create_time=int(time.time()))
+        )
 
     # ---------------------------------------------------------------- tests
 
@@ -137,11 +152,11 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
                 )
 
         # 1) visitor calls family B
-        await self.ring(ROOM_B, "call-1")
+        await self.ring("Famiglia B", "call-1")
         await b.wait_for(lambda: self.doorbells("b") == 1)
         await b.wait_for(lambda: self.last("b", "call") == "ON")
         ring = json.loads(self.last("b", "ring"))
-        self.assertEqual((ring["event_type"], ring["room_id"]), ("ring", ROOM_B))
+        self.assertEqual((ring["event_type"], ring["directory_name"]), ("ring", "Famiglia B"))
         await asyncio.sleep(0.3)
         self.assertEqual((self.doorbells("a"), self.doorbells("c")), (0, 0))
 
@@ -153,15 +168,15 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
 
         # 3) noise: Hello, unknown room, duplicate, unrelated events
         await self.console.broadcast("Hello")
-        await self.ring("WR-not-configured", "call-x")
+        await self.ring("Famiglia X", "call-x")  # an entry of nobody here
         await self.console.broadcast('{"event":"access.data.device.update","data":{}}')
-        await self.ring(ROOM_B, "call-1")  # duplicate request id
-        await asyncio.sleep(0.4)
+        await self.ring("Famiglia B", "call-1", log=False)  # duplicate request id
+        await asyncio.sleep(0.6)
         self.assertEqual([self.doorbells(n) for n in "abc"], [0, 1, 0])
 
         # 4) A and C called almost together
-        await self.ring(ROOM_A, "call-2")
-        await self.ring(ROOM_C, "call-3")
+        await self.ring("Famiglia A", "call-2")
+        await self.ring("Famiglia C", "call-3", device=SECOND_INTERCOM)
         await a.wait_for(lambda: self.doorbells("a") == 1)
         await c.wait_for(lambda: self.doorbells("c") == 1)
         self.assertEqual(self.doorbells("b"), 1)
@@ -213,7 +228,7 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
                 lambda e, t=fam["token"]: e["event"] == "connected" and e["token"] == t,
                 start=mark, timeout=10,
             )
-        await self.ring(ROOM_C, "call-4")
+        await self.ring("famiglia  c", "call-4")  # case and spaces do not matter
         await c.wait_for(lambda: self.doorbells("c") == 2)
 
         # 9) family A's broker restarts -> A reconnects and republishes state
@@ -224,7 +239,7 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a.port, port)
         await a.wait_for(lambda: self.services["a"].mqtt_connected.is_set(), timeout=10)
         await a.wait_for(lambda: self.last("a", "status") == "online", timeout=10)
-        await self.ring(ROOM_A, "call-5")
+        await self.ring("Famiglia A", "call-5")
         await a.wait_for(lambda: self.doorbells("a") == 2, timeout=5)
 
         # 10) final separation check on every broker
@@ -253,7 +268,7 @@ class ThreeFamilyBuildingTest(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("family_router.access_api", level="ERROR") as logs:
             await self.console.wait_event(lambda e: e["event"] == "rejected" and e["token"] == "stolen")
             await wait_log(logs, "view:device")
-        await self.ring(ROOM_A, "call-z")
+        await self.ring("Famiglia A", "call-z")
         await asyncio.sleep(0.3)
         self.assertEqual(broker.messages(DOORBELL), [])
         self.assertFalse(task.done())

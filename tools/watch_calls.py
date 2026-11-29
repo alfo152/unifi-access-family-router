@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Show which directory entry (room_id) each UniFi Access intercom call uses.
+"""Show which directory entry each UniFi Access intercom call was for.
 
 A standalone, read-only check: no Home Assistant, no Homebridge, no MQTT and
 nothing to install besides Python 3.8 or newer. It connects to the official
-UniFi Access notifications WebSocket, prints every intercom call with its
-room_id and, when you stop it, tells you whether the same directory entry
-keeps its room_id while a different entry gets another one, which is what
-per-family routing relies on.
+UniFi Access notifications WebSocket, prints every intercom call and looks up
+the pressed directory entry in the Access system log, which is what
+per-family routing relies on (room_id changes on every call, so it cannot
+tell entries apart).
 
-It only listens: the API token needs just the "view:device" permission, which
-cannot unlock doors, and the script sends nothing to the console except the
-WebSocket keep-alive.
+It only reads: the API token needs "view:device" (calls) and
+"view:system_log" (entry names), which cannot unlock doors.
 
 Usage:
     python3 watch_calls.py CONSOLE_IP[:PORT] [--duration SECONDS] [--raw] [--lang en|it]
@@ -20,11 +19,10 @@ asked for (hidden input). From the intercom call entry A twice and entry B
 once, then press Ctrl+C to see the summary. Messages are in Italian when the
 computer is set to Italian (or with --lang it), otherwise in English.
 
-IT: verifica autonoma che ascolta soltanto. Mostra il room_id di ogni
-chiamata del citofono e, quando premi Ctrl+C, dice se la stessa voce della
-rubrica mantiene il suo room_id e una voce diversa ne ha un altro (chiama
-due volte la voce A e una volta la voce B). Messaggi in italiano se il computer è in
-italiano (oppure con --lang it).
+IT: verifica autonoma che legge soltanto. Mostra ogni chiamata del citofono e
+il nome della voce della rubrica premuta (dal registro di sistema di Access).
+Il token serve con i permessi view:device e view:system_log. Messaggi in
+italiano se il computer è in italiano (oppure con --lang it).
 """
 
 from __future__ import annotations
@@ -33,6 +31,7 @@ import argparse
 import base64
 import getpass
 import hashlib
+import http.client
 import ipaddress
 import json
 import locale
@@ -42,10 +41,12 @@ import ssl
 import struct
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-VERSION = "1.2"
+VERSION = "2.0"
 NOTIFY_PATH = "/api/v1/developer/devices/notifications"
+LOGS_PATH = "/api/v1/developer/system/logs"
+CALL_EVENT = "access.remotecall.request"
 DEFAULT_PORT = 12445
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1 << 20
@@ -84,15 +85,16 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "none": ("No calls seen. Check that the token has the view:device permission "
                  "and call a directory entry from the intercom."),
         "one": "Only one call seen: call entry A twice and entry B once.",
-        "ok": ("OK: some calls shared a room_id and others did not. If the shared one "
-               "was the same entry called twice, per-family routing by room_id works "
-               "here."),
-        "per_call": ("Every call had a different room_id. If you called the same entry "
-                     "twice, room_id changes on every call and cannot identify the "
-                     "entry: please report it, and say whether the receivers above "
-                     "differ per entry. If you did not, call one entry twice."),
-        "same": ("All calls used the same room_id. If you called different directory "
-                 "entries, routing by room_id does NOT work on this setup: please report it."),
+        "entry": "        entry=\"{name}\"  (found in the system log after {secs:.1f} s)",
+        "entry_missing": "        entry not found in the system log",
+        "denied": ("The token cannot read the system log: add the view:system_log "
+                   "permission to see which entry was pressed."),
+        "entries": "Entries seen: {names}",
+        "room_note": "room_id changes on every call (expected): routing uses the entry name.",
+        "ok": ("OK: the system log names the pressed entry, so each family can ring "
+               "only for its own entry here. Check that entry A appears twice."),
+        "no_entry": ("Calls arrived but the pressed entry was never found in the system "
+                     "log: please report it."),
         "result": "Result: {verdict}",
         "share": "You can share this summary: it contains no token or password.",
     },
@@ -118,17 +120,16 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "none": ("Nessuna chiamata vista. Controlla che il token abbia il permesso "
                  "view:device e chiama una voce della rubrica dal citofono."),
         "one": "Vista una sola chiamata: chiama due volte la voce A e una volta la voce B.",
-        "ok": ("OK: alcune chiamate hanno lo stesso room_id e altre no. Se quello in "
-               "comune era della stessa voce chiamata due volte, qui lo smistamento "
-               "per famiglia con il room_id funziona."),
-        "per_call": ("Ogni chiamata ha un room_id diverso. Se hai chiamato due volte la "
-                     "stessa voce, il room_id cambia a ogni chiamata e non identifica la "
-                     "voce: segnalalo, per favore, e di' se i destinatari qui sopra "
-                     "cambiano da voce a voce. Se non l'hai fatto, chiama due volte una "
-                     "voce."),
-        "same": ("Tutte le chiamate hanno lo stesso room_id. Se hai chiamato voci diverse "
-                 "della rubrica, qui lo smistamento con il room_id NON funziona: "
-                 "segnalalo, per favore."),
+        "entry": "        voce=\"{name}\"  (trovata nel registro di sistema dopo {secs:.1f} s)",
+        "entry_missing": "        voce non trovata nel registro di sistema",
+        "denied": ("Il token non può leggere il registro di sistema: aggiungi il permesso "
+                   "view:system_log per vedere quale voce è stata premuta."),
+        "entries": "Voci viste: {names}",
+        "room_note": "Il room_id cambia a ogni chiamata (normale): lo smistamento usa il nome della voce.",
+        "ok": ("OK: il registro di sistema riporta la voce premuta, quindi qui ogni famiglia "
+               "può squillare solo per la sua voce. Controlla che la voce A compaia due volte."),
+        "no_entry": ("Le chiamate arrivano ma la voce premuta non compare mai nel registro "
+                     "di sistema: segnalalo, per favore."),
         "result": "Risultato: {verdict}",
         "share": "Puoi condividere questo riepilogo: non contiene token né password.",
     },
@@ -394,14 +395,103 @@ def connect(host: str, port: int, token: str, timeout: float = 10.0) -> Tuple[Co
     return Connection(sock, leftover), fingerprint
 
 
+def parse_entries(hits: Any) -> List[Tuple[str, int, str]]:
+    """``(log id, published ms, entry name)`` of the call entries in a log page."""
+
+    found: List[Tuple[str, int, str]] = []
+    for hit in hits if isinstance(hits, list) else []:
+        if not isinstance(hit, dict):
+            continue
+        source = hit.get("_source") if isinstance(hit.get("_source"), dict) else hit
+        event = source.get("event") if isinstance(source.get("event"), dict) else {}
+        if event.get("type") != CALL_EVENT and not str(event.get("log_key") or "").startswith(CALL_EVENT):
+            continue
+        published = event.get("published")
+        if isinstance(published, bool) or not isinstance(published, (int, float)):
+            continue
+        targets = source.get("target") if isinstance(source.get("target"), list) else []
+        for target in targets:
+            if isinstance(target, dict) and str(target.get("type") or "").lower() == "directory":
+                name = str(target.get("display_name") or "").strip()
+                if name:
+                    found.append((str(hit.get("_id") or f"{published}|{name}"), int(published), name))
+    return found
+
+
+class EntryLookup:
+    """Finds the pressed directory entry of a call in the Access system log."""
+
+    def __init__(self, host: str, port: int, token: str, expected: Optional[str] = None,
+                 attempts: int = 12, interval: float = 0.5) -> None:
+        self.host, self.port, self.token, self.expected = host, port, token, expected
+        self.attempts, self.interval = attempts, interval
+        self.denied = False
+        self.used: Set[str] = set()
+
+    def _search(self, since: int, until: int) -> Any:
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        conn = http.client.HTTPSConnection(self.host, self.port, context=context, timeout=10)
+        try:
+            conn.connect()
+            if self.expected:
+                der = conn.sock.getpeercert(binary_form=True) or b""  # type: ignore[union-attr]
+                if hashlib.sha256(der).hexdigest() != self.expected:
+                    raise ssl.SSLError("certificate fingerprint mismatch")
+            body = json.dumps({"topic": "all", "since": since, "until": until})
+            conn.request("POST", f"{LOGS_PATH}?page_num=1&page_size=50", body=body, headers={
+                "Authorization": f"Bearer {self.token}", "Accept": "application/json",
+                "Content-Type": "application/json", "User-Agent": f"watch-calls/{VERSION}"})
+            response = conn.getresponse()
+            payload = response.read(4 * 1024 * 1024)
+            status = response.status
+        finally:
+            conn.close()
+        if status in (401, 403):
+            raise PermissionError(status)
+        data = json.loads(payload.decode("utf-8")) if payload else {}
+        data = data.get("data") if isinstance(data, dict) else None
+        return data.get("hits") if isinstance(data, dict) else data
+
+    def find(self, since: float) -> Tuple[Optional[str], float]:
+        """Return ``(entry name or None, seconds waited)``."""
+
+        started = time.monotonic()
+        if self.denied:
+            return None, 0.0
+        for attempt in range(self.attempts):
+            try:
+                hits = self._search(int(since - 30), int(time.time() + 30))
+            except PermissionError:
+                self.denied = True
+                return None, 0.0
+            except (OSError, ssl.SSLError, ValueError):
+                hits = []
+            fresh = [e for e in parse_entries(hits)
+                     if e[0] not in self.used and e[1] >= (since - 15) * 1000]
+            if fresh:
+                best = min(fresh, key=lambda e: abs(e[1] - since * 1000))
+                self.used.add(best[0])
+                return best[2], time.monotonic() - started
+            if attempt + 1 < self.attempts:
+                time.sleep(self.interval)
+        return None, time.monotonic() - started
+
+
 class Recorder:
     """Keeps the calls seen and prints them as they arrive."""
 
-    def __init__(self, raw: bool = False, out: Any = None, lang: str = "en") -> None:
+    def __init__(self, raw: bool = False, out: Any = None, lang: str = "en",
+                 lookup: Optional[Callable[[float], Tuple[Optional[str], float]]] = None,
+                 denied: Optional[Callable[[], bool]] = None) -> None:
         self.raw = raw
         self.out = out or sys.stdout
         self.msg = MESSAGES.get(lang, MESSAGES["en"])
         self.calls: List[Dict[str, Any]] = []
+        self.lookup = lookup
+        self.denied = denied or (lambda: False)
+        self._denied_shown = False
 
     def _print(self, text: str) -> None:
         print(text, file=self.out, flush=True)
@@ -434,6 +524,20 @@ class Recorder:
                 f"[{stamp}] CALL  room_id={room_id}  device={call['device']}  "
                 f"door={call['door']}  receivers={call['guards']}"
             )
+            if self.lookup is not None:
+                created = data.get("create_time")
+                since = float(created) if isinstance(created, (int, float)) and not isinstance(
+                    created, bool) and abs(float(created) - time.time()) < 300 else time.time()
+                name, secs = self.lookup(since)
+                call["entry"] = name or ""
+                if name:
+                    self._print(self.msg["entry"].format(name=name, secs=secs))
+                elif self.denied():
+                    if not self._denied_shown:
+                        self._print("        " + self.msg["denied"])
+                        self._denied_shown = True
+                else:
+                    self._print(self.msg["entry_missing"])
         elif event == "access.remote_view.change":
             code = data.get("reason_code")
             reason = REASONS.get(code, "unknown") if isinstance(code, int) else "unknown"
@@ -451,24 +555,34 @@ class Recorder:
             first = calls[0]
             lines.append(msg["room"].format(room=room_id, n=len(calls), device=first["device"],
                                             door=first["door"], guards=first["guards"]))
+        names: Dict[str, int] = {}
+        for call in self.calls:
+            if call.get("entry"):
+                names[call["entry"]] = names.get(call["entry"], 0) + 1
+        if names:
+            lines.append(msg["entries"].format(
+                names=", ".join(f'"{name}" x{n}' for name, n in names.items())))
+        if len(self.calls) >= 2 and len(rooms) == len(self.calls):
+            lines.append(msg["room_note"])
         if not self.calls:
             verdict = msg["none"]
+        elif self.denied():
+            verdict = msg["denied"]
+        elif self.lookup is not None and not names:
+            verdict = msg["no_entry"]
         elif len(self.calls) == 1:
             verdict = msg["one"]
-        elif len(rooms) == len(self.calls):
-            verdict = msg["per_call"]
-        elif len(rooms) >= 2:
-            verdict = msg["ok"]
         else:
-            verdict = msg["same"]
+            verdict = msg["ok"]
         lines += [msg["result"].format(verdict=verdict), msg["share"]]
         return "\n".join(lines)
 
 
 def run(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Show the room_id of each UniFi Access intercom call (read-only). / "
-                    "Mostra il room_id di ogni chiamata del citofono UniFi Access (solo lettura).")
+        description="Show which directory entry each UniFi Access intercom call was for "
+                    "(read-only). / Mostra quale voce della rubrica ha chiamato ogni "
+                    "chiamata del citofono UniFi Access (solo lettura).")
     parser.add_argument("console", help="IP or name of the UniFi console, optionally :PORT "
                         f"(default {DEFAULT_PORT})")
     parser.add_argument("--duration", type=float, default=0,
@@ -526,7 +640,9 @@ def run(argv: Optional[List[str]] = None) -> int:
     print(msg["duration"].format(seconds=args.duration) if args.duration else msg["ctrl_c"],
           flush=True)
 
-    recorder = Recorder(raw=args.raw, lang=args.lang or detect_language())
+    lookup = EntryLookup(host, port, token, expected)
+    recorder = Recorder(raw=args.raw, lang=args.lang or detect_language(),
+                        lookup=lookup.find, denied=lambda: lookup.denied)
     conn.sock.settimeout(1.0)
     deadline = time.monotonic() + args.duration if args.duration else None
     last_ping = time.monotonic()

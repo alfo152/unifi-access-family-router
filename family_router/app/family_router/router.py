@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from .config import Config, DoorConfig
+from .directory import normalize_name
 from .events import CallEnded, RingEvent
 
 __all__ = ["FamilyRouter", "Publish", "Topics", "RESULT_EVENT_TYPES"]
@@ -95,6 +96,7 @@ class FamilyRouter:
         self._clock = clock
         self.topics = Topics(config)
         self._match = config.family.match
+        self._names = frozenset(normalize_name(n) for n in self._match.directory_names)
         self._room_ids = frozenset(self._match.room_ids)
         self._guard_ids = frozenset(self._match.door_guard_ids)
         self._device_ids = frozenset(self._match.device_ids)
@@ -107,6 +109,17 @@ class FamilyRouter:
     def active_calls(self) -> tuple[str, ...]:
         return tuple(self._active)
 
+    def has_seen(self, request_id: str) -> bool:
+        """True if a ring with this request id was already handled."""
+
+        return request_id in self._seen
+
+    @property
+    def needs_directory(self) -> bool:
+        """True when rings must be enriched with the pressed directory entry."""
+
+        return bool(self._names) or self._config.learn_mode
+
     def matches(self, ring: RingEvent) -> tuple[bool, str]:
         """Return ``(matched, why)`` for a ring event."""
 
@@ -114,12 +127,18 @@ class FamilyRouter:
             return False, f"device {ring.device_id or '?'} not in device_ids"
         if self._match.ring_all:
             return True, "ring_all"
+        if ring.directory_name and normalize_name(ring.directory_name) in self._names:
+            return True, f"entry '{ring.directory_name}'"
         if ring.room_id and ring.room_id in self._room_ids:
             return True, f"room_id {ring.room_id}"
         common = self._guard_ids.intersection(ring.door_guard_ids)
         if common:
             return True, f"door_guard_id {sorted(common)[0]}"
-        return False, f"room_id {ring.room_id or '?'} not configured"
+        if self._names and not ring.directory_name:
+            return False, "pressed entry unknown (not found in the system log)"
+        if ring.directory_name:
+            return False, f"entry '{ring.directory_name}' is another family's"
+        return False, "no rule matched"
 
     def handle(self, event: RingEvent | CallEnded | None) -> list[Publish]:
         if event is None:
@@ -164,6 +183,8 @@ class FamilyRouter:
         if self._config.learn_mode:
             info = {
                 "request_id": ring.request_id,
+                "directory_name": ring.directory_name,
+                "directory_id": ring.directory_id,
                 "room_id": ring.room_id,
                 "door_guard_ids": list(ring.door_guard_ids),
                 "device_id": ring.device_id,
@@ -173,12 +194,17 @@ class FamilyRouter:
                 "matched": matched,
             }
             _LOGGER.warning(
-                "LEARN: ring on %s (%s) room_id=%s door_guard_ids=%s -> %s",
+                "LEARN: ring on %s (%s) entry='%s' door_guard_ids=%s -> %s%s",
                 ring.door_name or ring.device_name or ring.device_id or "?",
                 ring.device_id or "?",
-                ring.room_id or "?",
+                ring.directory_name or "?",
                 ",".join(ring.door_guard_ids) or "-",
                 "MATCH" if matched else "no match",
+                (
+                    f' (add-on: family.directory_names "{ring.directory_name}")'
+                    if ring.directory_name and not matched
+                    else ""
+                ),
             )
             out.append(Publish(self.topics.learn, _json(info), retain=True, qos=1))
 
@@ -203,6 +229,7 @@ class FamilyRouter:
                     {
                         "event_type": "ring",
                         "request_id": ring.request_id,
+                        "directory_name": ring.directory_name,
                         "room_id": ring.room_id,
                         "door_name": ring.door_name,
                         "device_name": ring.device_name,

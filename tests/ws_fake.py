@@ -94,6 +94,13 @@ class NodeAccessServer:
     async def broadcast(self, data: str, token: str | None = None) -> None:
         await self.send(cmd="broadcast", data=data, token=token)
 
+    async def log_call(
+        self, name: str, device_id: str = "e4388386be1d", published_ms: int | None = None
+    ) -> None:
+        """Add an ``access.remotecall.request`` entry to the system log."""
+
+        await self.send(cmd="log_call", name=name, device_id=device_id, published=published_ms)
+
     async def stop(self) -> None:
         if self._proc is None:
             return

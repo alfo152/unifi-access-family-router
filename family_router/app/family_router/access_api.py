@@ -5,6 +5,7 @@ Endpoints used (official API reference):
 * ``GET  /api/v1/developer/devices/notifications``  WebSocket, scope ``view:device``
 * ``GET  /api/v1/developer/doors``                  scope ``view:space``
 * ``PUT  /api/v1/developer/doors/:id/unlock``       scope ``edit:space``
+* ``POST /api/v1/developer/system/logs``            scope ``view:system_log``
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ _LOGGER = logging.getLogger(__name__)
 
 NOTIFICATIONS_PATH = "/api/v1/developer/devices/notifications"
 DOORS_PATH = "/api/v1/developer/doors"
+SYSTEM_LOGS_PATH = "/api/v1/developer/system/logs"
 _USER_AGENT = f"unifi-access-family-router/{__version__}"
 _MAX_RESPONSE = 4 * 1024 * 1024
 
@@ -131,6 +133,20 @@ class AccessClient:
             raise AccessApiError("door_id is empty")
         path = f"{DOORS_PATH}/{quote(door_id, safe='')}/unlock"
         await self.request("PUT", path, {"actor_id": actor_id, "actor_name": actor_name})
+
+    async def search_system_logs(
+        self, since: int, until: int, *, topic: str = "all", page_size: int = 50
+    ) -> list[dict[str, Any]]:
+        """Return system log entries between two epoch-second timestamps."""
+
+        path = f"{SYSTEM_LOGS_PATH}?page_num=1&page_size={int(page_size)}"
+        data = await self.request(
+            "POST", path, {"topic": topic, "since": int(since), "until": int(until)}
+        )
+        hits = data.get("hits") if isinstance(data, dict) else data
+        if not isinstance(hits, list):
+            raise AccessApiError("unexpected system log response")
+        return [hit for hit in hits if isinstance(hit, dict)]
 
     # ---------------------------------------------------------- WebSocket
 

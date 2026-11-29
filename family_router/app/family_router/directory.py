@@ -1,0 +1,195 @@
+"""Find which directory entry a visitor pressed, from the Access system log.
+
+``room_id`` in the doorbell notification is a per-call session id, so it
+cannot tell directory entries apart (confirmed on a real G3 Intercom). The
+Access system log, available through the official developer API with the
+``view:system_log`` permission, records every call as an
+``access.remotecall.request`` event whose ``target`` list contains an entry
+of type ``directory`` with the exact ``display_name`` of the pressed entry.
+
+When a ring arrives on the notification WebSocket, :class:`DirectoryResolver`
+reads the recent log entries (retrying for a few seconds, because the entry
+is written right after the ring) and returns the matching call.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Iterable, Mapping, Protocol
+
+from .events import RingEvent
+
+__all__ = [
+    "CallEntry",
+    "DirectoryResolver",
+    "normalize_name",
+    "parse_call_entries",
+]
+
+_LOGGER = logging.getLogger(__name__)
+
+CALL_EVENT = "access.remotecall.request"
+
+
+def normalize_name(name: str) -> str:
+    """Compare names ignoring case and repeated spaces."""
+
+    return " ".join(str(name).split()).casefold()
+
+
+def _norm_id(value: Any) -> str:
+    return str(value or "").replace(":", "").replace("-", "").strip().lower()
+
+
+@dataclass(frozen=True)
+class CallEntry:
+    """One ``access.remotecall.request`` entry of the system log."""
+
+    log_id: str
+    published_ms: int
+    name: str
+    entry_id: str
+    device_ids: frozenset[str]
+
+
+def _obj(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def parse_call_entries(hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
+    """Extract the call entries that name a directory entry."""
+
+    entries: list[CallEntry] = []
+    for hit in hits:
+        source = _obj(hit.get("_source")) or hit
+        event = _obj(source.get("event"))
+        kind = str(event.get("type") or "")
+        log_key = str(event.get("log_key") or "")
+        if kind != CALL_EVENT and not log_key.startswith(CALL_EVENT):
+            continue
+        published = event.get("published")
+        if isinstance(published, bool) or not isinstance(published, (int, float)):
+            continue
+        name = ""
+        entry_id = ""
+        devices: set[str] = set()
+        targets = source.get("target")
+        for target in targets if isinstance(targets, list) else []:
+            target = _obj(target)
+            if str(target.get("type") or "").lower() == "directory":
+                name = str(target.get("display_name") or "").strip()
+                entry_id = str(target.get("id") or "")
+            else:
+                for key in ("id", "alternate_id"):
+                    norm = _norm_id(target.get(key))
+                    if norm:
+                        devices.add(norm)
+        if not name:
+            continue
+        log_id = str(hit.get("_id") or f"{int(published)}|{entry_id}|{name}")
+        entries.append(CallEntry(log_id, int(published), name, entry_id, frozenset(devices)))
+    return entries
+
+
+class LogSource(Protocol):
+    async def search_system_logs(
+        self, since: int, until: int, *, topic: str = "all", page_size: int = 50
+    ) -> list[dict[str, Any]]: ...
+
+
+def _epoch_seconds(value: int | None) -> float | None:
+    if value is None or value <= 0:
+        return None
+    return value / 1000.0 if value > 10_000_000_000 else float(value)
+
+
+class DirectoryResolver:
+    """Look up the directory entry of a ring in the system log."""
+
+    def __init__(
+        self,
+        source: LogSource,
+        *,
+        attempts: int = 12,
+        interval: float = 0.5,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._source = source
+        self._attempts = max(1, attempts)
+        self._interval = interval
+        self._clock = clock
+        self._sleep = sleep
+        self._used: deque[str] = deque(maxlen=500)
+        self._used_set: set[str] = set()
+        self.permission_error = False
+
+    def _mark_used(self, log_id: str) -> None:
+        if len(self._used) == self._used.maxlen:
+            self._used_set.discard(self._used[0])
+        self._used.append(log_id)
+        self._used_set.add(log_id)
+
+    def _pick(self, entries: list[CallEntry], ring: RingEvent, anchor: float) -> CallEntry | None:
+        lower = (anchor - 15.0) * 1000
+        fresh = [
+            e for e in entries if e.log_id not in self._used_set and e.published_ms >= lower
+        ]
+        if not fresh:
+            return None
+        device = _norm_id(ring.device_id)
+        if device:
+            same_device = [e for e in fresh if device in e.device_ids]
+            if same_device:
+                fresh = same_device
+        return min(fresh, key=lambda e: abs(e.published_ms - anchor * 1000))
+
+    async def resolve(self, ring: RingEvent) -> CallEntry | None:
+        """Return the call entry of ``ring``, or ``None`` if it is not found."""
+
+        if self.permission_error:
+            return None
+        anchor = _epoch_seconds(ring.create_time) or self._clock()
+        if abs(anchor - self._clock()) > 300:
+            anchor = self._clock()  # clocks too far apart: trust our own
+        for attempt in range(self._attempts):
+            now = self._clock()
+            try:
+                hits = await self._source.search_system_logs(
+                    int(min(anchor, now) - 30), int(max(anchor, now) + 30)
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - logged, the ring falls back
+                if getattr(exc, "status", 0) in (401, 403):
+                    self.permission_error = True
+                    _LOGGER.error(
+                        "The token cannot read the Access system log (%s). Add the "
+                        "'view:system_log' permission to the API token: it is needed to "
+                        "know which directory entry was pressed.",
+                        exc,
+                    )
+                    return None
+                _LOGGER.warning("Cannot read the Access system log: %s", exc)
+            else:
+                entry = self._pick(parse_call_entries(hits), ring, anchor)
+                if entry is not None:
+                    self._mark_used(entry.log_id)
+                    _LOGGER.debug(
+                        "Ring %s: entry '%s' found after %d attempt(s)",
+                        ring.request_id,
+                        entry.name,
+                        attempt + 1,
+                    )
+                    return entry
+            if attempt + 1 < self._attempts:
+                await self._sleep(self._interval)
+        _LOGGER.warning(
+            "Ring %s: the pressed directory entry was not found in the system log",
+            ring.request_id,
+        )
+        return None

@@ -8,17 +8,22 @@ for **each** family.
 ## Preparation
 
 - [ ] `python -m family_router --config config.yaml --check` (or the add-on
-      log at start) shows `OK notifications WebSocket` for every family.
+      log at start) shows `OK notifications WebSocket` and `OK system log`
+      for every family.
 - [ ] `access.tls_fingerprint` is set (no "NOT verified" warning in the log).
 - [ ] The MQTT broker refuses a client without password.
 
 ## Learn mode
 
-- [ ] Each directory entry, called once, logs a **different** `room_id`.
-- [ ] Each family has only its own `room_id` in `family.room_ids`.
+- [ ] Each directory entry, when pressed, logs its own name
+      (`entry='Famiglia Rossi'`) and `MATCH` only in its family's router.
+- [ ] The log line appears within a couple of seconds of the press (the
+      router reads the system log right after the ring).
+- [ ] An entry that rings **only Intercom Viewers** (no phone) still rings:
+      if not, add a phone receiver to it and report it in an issue.
 
-If two entries show the same `room_id`, use `door_guard_ids` instead (they list
-the call receivers) and report it in an issue.
+If the log says the entry was not found in the system log, check the
+`view:system_log` permission of the token and report it in an issue.
 
 ## Calls
 

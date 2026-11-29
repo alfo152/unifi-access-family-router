@@ -10,7 +10,7 @@ import json
 import os
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -53,8 +53,15 @@ class AccessConfig:
 
 @dataclass(frozen=True)
 class MatchConfig:
-    """How a ring event is recognised as being for this family."""
+    """How a ring event is recognised as being for this family.
 
+    ``directory_names`` is the main rule: the name of the intercom directory
+    entry the visitor pressed, read from the Access system log. ``room_ids``
+    is kept for old configurations only: on a real G3 Intercom it changes on
+    every call, so it cannot identify an entry.
+    """
+
+    directory_names: tuple[str, ...] = ()
     room_ids: tuple[str, ...] = ()
     door_guard_ids: tuple[str, ...] = ()
     device_ids: tuple[str, ...] = ()
@@ -62,7 +69,9 @@ class MatchConfig:
 
     @property
     def is_empty(self) -> bool:
-        return not (self.ring_all or self.room_ids or self.door_guard_ids)
+        return not (
+            self.ring_all or self.directory_names or self.room_ids or self.door_guard_ids
+        )
 
 
 @dataclass(frozen=True)
@@ -70,6 +79,8 @@ class FamilyConfig:
     id: str
     name: str
     match: MatchConfig = field(default_factory=MatchConfig)
+    #: True when no rule was configured and ``name`` is used as the entry name
+    directory_from_name: bool = False
 
 
 @dataclass(frozen=True)
@@ -392,21 +403,24 @@ def parse_config(
         )
     # Match rules may be nested under "family.match" (YAML) or placed directly
     # under "family" (Home Assistant add-on options, one nesting level only).
-    flat = {k: f[k] for k in ("room_ids", "door_guard_ids", "device_ids", "ring_all") if k in f}
+    keys = ("directory_names", "room_ids", "door_guard_ids", "device_ids", "ring_all")
+    flat = {k: f[k] for k in keys if k in f}
     m = {**flat, **_section(f, "match")}
     match = MatchConfig(
+        directory_names=_str_list(m, "directory_names", "family.match"),
         room_ids=_str_list(m, "room_ids", "family.match"),
         door_guard_ids=_str_list(m, "door_guard_ids", "family.match"),
         device_ids=_str_list(m, "device_ids", "family.match"),
         ring_all=_bool(m, "ring_all", "family.match", False),
     )
-    if match.is_empty and not learn_mode:
-        raise ConfigError(
-            "no match rule configured for this family: set 'family.match.room_ids' "
-            "(run once with 'learn_mode: true' to discover them) or set "
-            "'family.match.ring_all: true' for a single-family building"
-        )
-    family = FamilyConfig(id=family_id, name=name, match=match)
+    directory_from_name = False
+    if match.is_empty:
+        # Simplest setup: the family name is the name of its directory entry.
+        match = replace(match, directory_names=(name,))
+        directory_from_name = True
+    family = FamilyConfig(
+        id=family_id, name=name, match=match, directory_from_name=directory_from_name
+    )
 
     # mqtt -----------------------------------------------------------------
     q = _section(raw, "mqtt")

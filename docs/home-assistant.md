@@ -22,7 +22,7 @@ typically:
 | `binary_sensor.intercom_famiglia_rossi_call_active` | On while the call is ringing |
 | `button.intercom_famiglia_rossi_unlock_portone` | Opens *Portone* (one button per door, only if `unlock.enabled`) |
 | `lock.intercom_famiglia_rossi_portone` | Same door as a lock: *locked*, *unlocked* for `relock_seconds` after opening, *jammed* if the console refused. For Apple Home |
-| `sensor.intercom_famiglia_rossi_last_ring_room_id` | Learn mode only |
+| `sensor.intercom_famiglia_rossi_last_ring_entry` | Learn mode only: the last pressed directory entry |
 
 With the older single-door option `unlock.door_id` the entities are
 `button.intercom_famiglia_rossi_unlock` and `lock.intercom_famiglia_rossi_door`.
@@ -80,14 +80,16 @@ the G3 Intercom appears as a camera (e.g. `camera.g3_intercom_high`).
 
 ## 6. Learn mode in the add-on
 
-Turn on `learn_mode`, start the add-on, call each directory entry once and
-open the add-on **Log**:
+With `learn_mode` on, the add-on **Log** shows the pressed directory entry of
+every call and whether it is this family's:
 
 ```text
-LEARN: ring on Door 236b (e4388386be1d) room_id=WR-… door_guard_ids=… -> no match
+LEARN: ring on Door 236b (e4388386be1d) entry='Famiglia Rossi' door_guard_ids=… -> MATCH
+LEARN: ring on Door 236b (e4388386be1d) entry='Interno 3' door_guard_ids=… -> no match (add-on: family.directory_names "Interno 3")
 LEARN: door 'UCG-Max - GF - Portone' -> door_id 0ed545f8-… (add-on: unlock.doors "Portone=0ed545f8-…")
 ```
 
-Copy this family's `room_id` into `family.room_ids` (and the doors into
-`unlock.doors` if you want to open them), turn `learn_mode` off and restart
-the add-on.
+By default the router rings for the entry named like `family.name`. If your
+entry has another name, copy it into `family.directory_names`. Copy the doors
+into `unlock.doors` if you want to open them, then turn `learn_mode` off and
+restart the add-on.

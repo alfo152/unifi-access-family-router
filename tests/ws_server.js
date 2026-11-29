@@ -14,7 +14,7 @@ const { WebSocketServer } = require(wsPath);
 const [certFile, keyFile, tokensJson, portArg] = process.argv.slice(2);
 // tokens: ["t1", ...] (all permissions) or {"t1": ["view:device", ...], ...}
 const tokenSpec = JSON.parse(tokensJson || "[]");
-const ALL_SCOPES = ["view:device", "view:space", "edit:space"];
+const ALL_SCOPES = ["view:device", "view:space", "edit:space", "view:system_log"];
 const scopes = {};
 if (Array.isArray(tokenSpec)) tokenSpec.forEach((t) => (scopes[t] = ALL_SCOPES));
 else Object.assign(scopes, tokenSpec);
@@ -41,6 +41,10 @@ const DOORS = [
   },
 ];
 const NOTIFY_PATH = "/api/v1/developer/devices/notifications";
+const LOGS_PATH = "/api/v1/developer/system/logs";
+// system log entries, as the official API returns them (newest first)
+const LOGS = [];
+let logSeq = 0;
 
 let muted = false;
 const clients = new Set();
@@ -80,6 +84,16 @@ server.on("request", (req, res) => {
     if (req.method === "GET" && req.url === "/api/v1/developer/doors") {
       if (!granted.includes("view:space")) return reply(403, { code: "CODE_FORBIDDEN", msg: "forbidden" });
       return reply(200, { code: "SUCCESS", data: DOORS, msg: "success" });
+    }
+    if (req.method === "POST" && req.url.split("?")[0] === LOGS_PATH) {
+      if (!granted.includes("view:system_log"))
+        return reply(403, { code: "CODE_FORBIDDEN", msg: "forbidden" });
+      const since = ((parsed && parsed.since) || 0) * 1000;
+      const until = ((parsed && parsed.until) || 1e13) * 1000;
+      const hits = LOGS.filter(
+        (h) => h._source.event.published >= since && h._source.event.published <= until
+      );
+      return reply(200, { code: "SUCCESS", data: { hits }, msg: "success" });
     }
     const m = req.url.match(/^\/api\/v1\/developer\/doors\/([^/]+)\/unlock$/);
     if (req.method === "PUT" && m) {
@@ -161,6 +175,35 @@ rl.on("line", (line) => {
     case "ping":
       forEachClient((ws) => ws.ping(cmd.data || ""), cmd.token);
       break;
+    case "log_call": {
+      const published = cmd.published || Date.now();
+      logSeq += 1;
+      LOGS.unshift({
+        "@timestamp": new Date(published).toISOString(),
+        _id: "log-" + logSeq,
+        tag: "access",
+        _source: {
+          actor: { id: "", type: "visitor", display_name: "Visitor", alternate_id: "", alternate_name: "" },
+          authentication: null,
+          event: {
+            type: "access.remotecall.request",
+            log_key: "access.remotecall.request",
+            display_message: "Doorbell call",
+            published,
+            result: "SUCCESS",
+            reason: "",
+            level: 1,
+            log_category: "rings",
+            event: "access.remotecall.request",
+          },
+          target: [
+            { type: "UA-G3-Intercom", id: cmd.device_id || "e4388386be1d", display_name: "G3 Intercom", alternate_id: "", alternate_name: "" },
+            { type: "directory", id: cmd.entry_id || "entry-" + logSeq, display_name: cmd.name, alternate_id: "", alternate_name: "" },
+          ],
+        },
+      });
+      break;
+    }
     case "mute":
       muted = Boolean(cmd.value);
       break;

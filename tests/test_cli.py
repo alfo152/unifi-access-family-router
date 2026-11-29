@@ -31,7 +31,7 @@ class CliBasicsTests(unittest.IsolatedAsyncioTestCase):
     async def test_version(self) -> None:
         code, out, _ = await run_cli("--version")
         self.assertEqual(code, 0)
-        self.assertIn("0.2.0", out)
+        self.assertIn("0.3.0", out)
 
     async def test_missing_and_invalid_config(self) -> None:
         code, _, err = await run_cli("--config", "/nonexistent.yaml")
@@ -61,7 +61,9 @@ class CliLiveTests(unittest.IsolatedAsyncioTestCase):
 
         self.cert = SelfSignedCert()
         self.console = NodeAccessServer(
-            self.cert, {"full": ["view:device", "view:space", "edit:space"], "ws": ["view:device"]}
+            self.cert,
+            {"full": ["view:device", "view:system_log", "view:space", "edit:space"],
+             "ws": ["view:device"]},
         )
         await self.console.start()
         self.tmp = tempfile.mkdtemp()
@@ -107,6 +109,17 @@ class CliLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code, 2)
         self.assertIn("view:space", err)
 
+        # routing by directory entry name needs the system log permission
+        cfg = self.write_config("full", family={"name": "Famiglia A", "id": "a"})
+        code, out, err = await run_cli("--config", cfg, "--check")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OK   system log (view:system_log)", out)
+        self.assertIn("Rings for the directory entry 'Famiglia A'.", out)
+        cfg = self.write_config("ws", family={"name": "Famiglia A", "id": "a"})
+        code, _, err = await run_cli("--config", cfg, "--check")
+        self.assertEqual(code, 2)
+        self.assertIn("view:system_log", err)
+
         code, _, err = await run_cli("--config", self.write_config("bad"), "--check")
         self.assertEqual(code, 2)
         self.assertIn("HTTP 401", err)
@@ -137,9 +150,11 @@ class CliLiveTests(unittest.IsolatedAsyncioTestCase):
         try:
             await broker.wait_for(lambda: bool(broker.messages("access_family_router/a/status")), 10)
             await self.console.wait_event(lambda e: e["event"] == "connected", timeout=10)
+            await self.console.log_call("Interno 3")
             await self.console.broadcast(ring_message(ROOM_A, "cli-1"))
             await broker.wait_for(lambda: bool(broker.messages("access_family_router/a/learn")), 5)
             learn = json.loads(broker.messages("access_family_router/a/learn")[-1].payload)
+            self.assertEqual(learn["directory_name"], "Interno 3")  # read from the system log
             self.assertEqual(learn["room_id"], ROOM_A)
             self.assertTrue(learn["matched"])
             await broker.wait_for(lambda: bool(broker.messages(f"unifi/protect/{MAC}/doorbell/set")), 5)
@@ -153,6 +168,7 @@ class CliLiveTests(unittest.IsolatedAsyncioTestCase):
             output = (await asyncio.wait_for(proc.communicate(), 15))[0].decode()
         self.assertEqual(proc.returncode, 0, output)
         self.assertIn("LEARN: ring", output)
+        self.assertIn("entry='Interno 3'", output)
         self.assertIn("LEARN: door 'UCG-Max - GF - Portone' -> door_id 0ed545f8-2fcd-4839-9021-b39e707f6aa9", output)
         self.assertIn("Stopped", output)
         self.assertEqual(broker.messages("access_family_router/a/status")[-1].payload, b"offline")

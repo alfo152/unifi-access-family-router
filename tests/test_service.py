@@ -349,6 +349,75 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await until(expired)
         await until(lambda: mqtt.published[-1] == ("access_family_router/family_a/call", "OFF", 1, True))
 
+    async def start_with_entries(self, resolve: Callable[..., Any]) -> Service:
+        """Family 'Famiglia A' with no rule: its entry name is the family name."""
+
+        from family_router.directory import CallEntry
+
+        class Resolver:
+            calls: list[str] = []
+
+            async def resolve(self, ring: Any) -> CallEntry | None:
+                Resolver.calls.append(ring.request_id)
+                name = await resolve(ring)
+                if name is None:
+                    return None
+                return CallEntry(f"log-{ring.request_id}", 0, name, f"id-{name}", frozenset())
+
+        self.resolver_calls = Resolver.calls
+        cfg = make_config(family={"id": "family_a", "name": "Famiglia A", "match": {}})
+        service = Service(cfg, access=self.access, mqtt_factory=FakeMqtt, clock=self.clock,
+                          expiry_interval=0.02, resolver=Resolver())  # type: ignore[arg-type]
+        self.task = asyncio.create_task(service.run())
+        await asyncio.wait_for(service.mqtt_connected.wait(), 3)
+        await self.access.ready.wait()
+        return service
+
+    async def test_routing_by_directory_entry(self) -> None:
+        names = {"other": "Famiglia B", "mine": "famiglia a", "lost": None}
+
+        async def resolve(ring: Any) -> str | None:
+            return names[ring.request_id]
+
+        await self.start_with_entries(resolve)
+        mqtt = FakeMqtt.instances[0]
+        before = len(mqtt.published)
+        await self.access.emit(ring_message("WR-random-1", "other"))
+        with self.assertLogs("family_router", level="DEBUG"):
+            await self.access.emit(ring_message("WR-random-2", "lost"))
+            await asyncio.sleep(0.05)
+        self.assertEqual(len(mqtt.published), before, "another entry must not ring")
+        await self.access.emit(ring_message("WR-random-3", "mine"))
+        await until(lambda: f"unifi/protect/{MAC}/doorbell/set" in mqtt.topics())
+        ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
+        self.assertEqual(ring["directory_name"], "famiglia a")
+        await self.access.emit(end_message("mine", 400))
+        await until(lambda: mqtt.published[-1] == (f"{BASE}/call", "OFF", 1, True))
+        # a late duplicate frame of a handled call: no second lookup, no ring
+        calls = len(self.resolver_calls)
+        await self.access.emit(ring_message("WR-random-3", "mine"))
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.resolver_calls), calls)
+
+    async def test_call_ended_before_lookup_does_not_ring(self) -> None:
+        release = asyncio.Event()
+
+        async def resolve(ring: Any) -> str:
+            await release.wait()
+            return "Famiglia A"
+
+        await self.start_with_entries(resolve)
+        mqtt = FakeMqtt.instances[0]
+        before = len(mqtt.published)
+        await self.access.emit(ring_message("WR-random-1", "short"))
+        await self.access.emit(ring_message("WR-random-1", "short"))  # duplicate frame
+        await self.access.emit(end_message("short", 108))
+        with self.assertLogs("family_router.service", level="INFO") as logs:
+            release.set()
+            await until(lambda: any("ended before" in line for line in logs.output))
+        self.assertEqual(len(mqtt.published), before)
+        self.assertEqual(self.resolver_calls, ["short"])
+
     async def test_learn_mode_logs_doors(self) -> None:
         from family_router.config import parse_config
 

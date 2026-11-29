@@ -19,8 +19,8 @@ Fai ogni passaggio nel Home Assistant e nell'Apple Casa di **questa famiglia**.
 
 ## Prima di iniziare
 
-- Il router è attivo per questa famiglia, con `learn_mode` spento e i suoi
-  `room_ids` impostati: Home Assistant mostra il dispositivo
+- Il router è attivo per questa famiglia e squilla per la sua voce della
+  rubrica (`family.name` o `family.directory_names`): Home Assistant mostra il dispositivo
   **Intercom - *nome famiglia*** con l'evento **Doorbell** (campanello).
 - È configurata l'integrazione ufficiale **UniFi Protect** con l'utente
   locale di questa famiglia, e c'è la telecamera del G3 Intercom (per esempio
@@ -98,7 +98,8 @@ Intercom di homebridge-unifi-protect resta nella Casa di questa famiglia con
 
 - **Non squilla niente**: in **Strumenti per sviluppatori → Stati**, chiama
   la tua famiglia e controlla che `event.…_doorbell` cambi. Se non cambia, il
-  problema è nel router (`room_ids`, modalità apprendimento), non in HomeKit.
+  problema è nel router (nome della voce, permesso `view:system_log`,
+  modalità apprendimento), non in HomeKit.
 - **Squilla ma non c'è video**: prova un altro stream della telecamera, per
   esempio `camera.g3_intercom_medium`.
 - **Nessun codice QR**: guarda nelle 🔔 **Notifiche**.

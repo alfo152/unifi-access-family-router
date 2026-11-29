@@ -21,7 +21,7 @@ famiglia "Famiglia Rossi" e le porte `Portone` e `Cancello` di solito sono:
 | `binary_sensor.intercom_famiglia_rossi_call_active` | Acceso mentre la chiamata squilla |
 | `button.intercom_famiglia_rossi_unlock_portone` | Apre il *Portone* (un pulsante per porta, solo con `unlock.enabled`) |
 | `lock.intercom_famiglia_rossi_portone` | La stessa porta come serratura: *chiusa*, *aperta* per `relock_seconds` dopo l'apertura, *bloccata* se la console ha rifiutato. Per Apple Casa |
-| `sensor.intercom_famiglia_rossi_last_ring_room_id` | Solo in modalità apprendimento |
+| `sensor.intercom_famiglia_rossi_last_ring_entry` | Solo in modalità apprendimento: l'ultima voce della rubrica premuta |
 
 Con la vecchia opzione a porta singola `unlock.door_id` le entità sono
 `button.intercom_famiglia_rossi_unlock` e `lock.intercom_famiglia_rossi_door`.
@@ -81,13 +81,16 @@ questa famiglia: il G3 Intercom compare come telecamera (per esempio
 
 ## 6. Modalità apprendimento nell'add-on
 
-Accendi `learn_mode`, avvia l'add-on, chiama una volta ogni voce della
-rubrica e apri il **Registro** dell'add-on:
+Con `learn_mode` acceso, il **Registro** dell'add-on mostra la voce della
+rubrica premuta in ogni chiamata e se è di questa famiglia:
 
 ```text
-LEARN: ring on Door 236b (e4388386be1d) room_id=WR-… door_guard_ids=… -> no match
+LEARN: ring on Door 236b (e4388386be1d) entry='Famiglia Rossi' door_guard_ids=… -> MATCH
+LEARN: ring on Door 236b (e4388386be1d) entry='Interno 3' door_guard_ids=… -> no match (add-on: family.directory_names "Interno 3")
 LEARN: door 'UCG-Max - GF - Portone' -> door_id 0ed545f8-… (add-on: unlock.doors "Portone=0ed545f8-…")
 ```
 
-Copia il `room_id` di questa famiglia in `family.room_ids` (e le porte in
-`unlock.doors` se vuoi aprirle), spegni `learn_mode` e riavvia l'add-on.
+Di base il router squilla per la voce che si chiama come `family.name`. Se
+la tua voce ha un altro nome, copialo in `family.directory_names`. Copia le
+porte in `unlock.doors` se vuoi aprirle, poi spegni `learn_mode` e riavvia
+l'add-on.

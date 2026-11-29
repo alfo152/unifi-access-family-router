@@ -22,12 +22,20 @@ Si fa una volta sola, a cura di chi gestisce la console condivisa delle scale.
 
 Access → *Interface Designer* → scegli il G3 Intercom → *Directory*:
 
-- crea una voce per famiglia (nome e numero);
+- crea una voce per famiglia (nome e numero). Il **nome della voce** è
+  quello che il router di ogni famiglia cerca: chiama la voce come la
+  famiglia (per esempio *Famiglia Rossi*) e usa lo stesso testo in
+  `family.name`, oppure metti il nome della voce in `family.directory_names`;
 - aggiungi i **destinatari** di quella famiglia solo alla sua voce: i suoi
   utenti UniFi (app), i suoi Intercom Viewer, eventuali numeri di telefono.
+  Metti **almeno un telefono (utente dell'app)** in ogni voce: Access
+  potrebbe non mandare nessun avviso per una chiamata che fa squillare solo
+  gli Intercom Viewer (da confermare su una G3).
 
 Così UniFi stesso fa squillare solo la famiglia giusta nelle app UniFi e
-sugli schermi. Questo progetto fa lo stesso per Apple Casa e Home Assistant.
+sugli schermi. Questo progetto fa lo stesso per Apple Casa e Home Assistant:
+subito dopo ogni squillo legge la voce premuta dal registro di sistema di
+Access (il `room_id` non si può usare: cambia a ogni chiamata).
 
 ## 3. Un token API per famiglia
 
@@ -38,7 +46,12 @@ della documentazione ufficiale delle API.
 | Nome del token | Permessi | Serve per |
 | --- | --- | --- |
 | `family-router-a` | `view:device` | chiamate (obbligatorio) |
+| | + `view:system_log` | quale voce della rubrica è stata premuta (obbligatorio) |
 | | + `view:space`, `edit:space` | solo se la famiglia A apre le porte (pulsanti e serrature) |
+
+Ogni token può leggere tutto il registro di sistema di Access (chiamate di
+tutte le famiglie, aperture, attività degli amministratori): dallo solo alla
+famiglia a cui appartiene.
 
 Ripeti per ogni famiglia. Il token si vede **una volta sola**: dallo solo a
 quella famiglia. Revocalo se la famiglia trasloca.

@@ -9,8 +9,8 @@ and its own Apple Home: only the family the visitor called gets the ring.**
 
 UniFi Access lets visitors pick a family from the intercom directory, but
 smart-home integrations only learn that "someone rang". This project listens
-to the **official UniFi Access API**, reads which directory entry was called
-(`room_id`) and rings **only that family**:
+to the **official UniFi Access API**, reads which directory entry was pressed
+(from the Access system log) and rings **only that family**:
 
 - 🍎 **Apple Home**: doorbell with snapshot and live video plus one lock
   tile per door through the Home Assistant HomeKit Bridge
@@ -23,59 +23,54 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.2.0. Verified with an automated test suite built on the
-> official UniFi Access API reference (v4.2.16) and a simulated 3-family
-> building. Not yet confirmed on real G3 Intercom hardware: see
-> [Known limitations](#known-limitations) and run the
-> [test checklist](docs/testing-checklist.md) on your installation.
+> **Status:** 0.3.0. The key question is answered on a real G3 Intercom:
+> `room_id` changes on every call, while the Access **system log** names the
+> pressed directory entry
+> ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)).
+> 0.3.0 routes by **entry name**. Verified with an automated test suite and a
+> simulated 3-family building; the router itself still needs a run on real
+> hardware: see [Known limitations](#known-limitations) and the
+> [test checklist](docs/testing-checklist.md).
 
 [![Open your Home Assistant instance and show the add add-on repository dialog with this repository pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
 
 ## 🧪 Testers wanted
 
 Do you have a **G3 Intercom** (or Intercom) with **UniFi Access** and at
-least two directory entries? Pick the quickest check below, call **entry A
+least two directory entries? Try one of the checks below, press **entry A
 twice and entry B once**, and
 [send a test report](https://github.com/alfo152/unifi-access-family-router/issues/new?template=test_report.yml)
-(English or Italian).
+(English or Italian). Remove tokens and passwords from anything you paste.
 
-The single most useful answer: **does the same entry keep the same
-`room_id`, and does a different entry get a different one?** The same
-question for `door_guard_ids` (the call receivers) is the fallback: if each
-family has its own receivers, they may be enough to tell families apart.
-Remove tokens and passwords from anything you paste.
+What we still want to know:
 
-### Two-minute check if you already use the UniFi Access integration
-
-Already using [hass-unifi-access](https://github.com/imhotep/hass-unifi-access)
-from HACS? Since **version 3.0.17** its doorbell event shows `room_id` and
-`guard_ids` for intercoms, so you need neither this router nor a script.
-
-1. Update **UniFi Access** in HACS to 3.0.17 or later and restart Home
-   Assistant.
-2. From the intercom, call **entry A**, then **entry A again**, then
-   **entry B**.
-3. While each call is ringing, open *Developer Tools → States*, search for
-   `doorbell` and note `room_id` and `guard_ids` in the attributes of the
-   intercom's doorbell entity. They disappear when the call ends.
-4. Tell us whether they are **the same for both calls to A** and
-   **different for B**.
+- does the router ring **only** the family whose entry was pressed?
+- how long after the press does it ring (it reads the system log right
+  after the ring)?
+- does a call still arrive when an entry rings **only Intercom Viewers** (no
+  phone among its receivers)?
 
 ### Router add-on
 
-Install the add-on, leave `learn_mode: true` and make the same three calls.
-With the default settings (no family IDs yet, unlock off) the router only
-logs `LEARN:` lines: nothing rings and no door is unlocked.
+Install the add-on (0.3.0 or later), give it a token with **view:device**
+and **view:system_log**, and set `family.name` to the name of one directory
+entry. With `learn_mode: true` (the default) the log shows every call:
+
+```text
+LEARN: ring on … entry='Famiglia Rossi' … -> MATCH
+```
+
+Unlock stays off unless you turn it on, so no door is opened.
 
 ### Five-minute check without Home Assistant
 
 No Home Assistant, Homebridge or MQTT? [`tools/watch_calls.py`](tools/watch_calls.py)
-answers the same question with nothing but Python 3.8+ on a computer that
-reaches the console. It only listens.
+shows the pressed entry of every call with nothing but Python 3.8+ on a
+computer that reaches the console. It only reads.
 
 1. In UniFi Access: *Settings → General → Advanced → API Token*, create a
-   token with only the **view:device** permission (it cannot open doors;
-   delete it after the test).
+   token with only **view:device** and **view:system_log** (it cannot open
+   doors; delete it after the test).
 2. Download and run the script:
 
    ```sh
@@ -86,8 +81,8 @@ reaches the console. It only listens.
    On Windows, use `py` instead of `python3`. Messages are in English, or
    in Italian with `--lang it` (automatic on an Italian computer).
 
-3. Paste the token when asked, call entry A twice and entry B once from
-   the intercom, press **Ctrl+C** and share the summary it prints (no token
+3. Paste the token when asked, press entry A twice and entry B once on the
+   intercom, press **Ctrl+C** and share the summary it prints (no token
    inside).
 
 ---
@@ -98,10 +93,10 @@ reaches the console. It only listens.
                  Stairwell (shared)                      Family A (private)
   ┌───────────────────────────────────────┐   ┌──────────────────────────────────────┐
   │ G3 Intercom ── directory: A / B / C   │   │ family-router (token A)              │
-  │      │                                │   │   room_id == A ? ──► MQTT broker A   │
+  │      │                                │   │   entry == "A" ? ──► MQTT broker A   │
   │ UniFi console (Access + Protect) ─────┼──►│                          │           │
-  │   WebSocket access.remote_view        │   │   Home Assistant A ◄─────┘           │
-  │   { room_id: "WR-…A…", request_id }   │   │   (doorbell event, doors)            │
+  │   1. WebSocket access.remote_view     │   │   Home Assistant A ◄─────┘           │
+  │   2. system log: entry "A" pressed    │   │   (doorbell event, doors)            │
   │                                       │   │    └─► HomeKit Bridge ─► Apple Home A│
   │                                       │   │        (ring, video, lock tiles)     │
   │                                       │   │   Homebridge A ─► Apple Home A (talk)│
@@ -110,10 +105,13 @@ reaches the console. It only listens.
 ```
 
 1. A visitor selects a family in the G3 Intercom directory.
-2. The console sends `access.remote_view` on the notifications WebSocket. It
-   contains the `room_id` of the called entry (the webhook variant does not).
-3. Each family's router compares the `room_id` with its own configuration.
-   Only the matching router reacts:
+2. The console sends `access.remote_view` on the notifications WebSocket. Its
+   `room_id` is a new session id on every call, so it does not say which
+   entry was pressed.
+3. Each family's router reads the Access **system log** (official API,
+   `view:system_log`), where the call is recorded with the exact name of the
+   pressed entry, and compares it with its own entry name. Only the matching
+   router reacts:
    - fires the **Doorbell** event entity and turns **Call active** on in that
      family's Home Assistant; the Home Assistant HomeKit Bridge rings that
      family's Apple Home (notification with snapshot, live video);
@@ -129,9 +127,11 @@ reaches the console. It only listens.
 
 ## Features
 
-- Routing by `room_id` (directory entry), optional `door_guard_ids` and
-  intercom `device_ids`; `ring_all` for single-family buildings.
-- **Learn mode** to discover the `room_id` of each directory entry.
+- Routing by **directory entry name** (by default the family name), read
+  from the Access system log; optional intercom `device_ids`; `ring_all`
+  for single-family buildings.
+- **Learn mode**: the log shows the pressed entry of every call and whether
+  it matches.
 - Home Assistant MQTT discovery: `event` Doorbell (`device_class: doorbell`,
   usable as HomeKit `linked_doorbell_sensor`), `event` Call result,
   `binary_sensor` Call active, diagnostic learn sensor.
@@ -180,10 +180,10 @@ reaches the console. It only listens.
    # Docker stack: docker compose run --rm router --fingerprint 192.168.50.1
    ```
 
-4. **Learn mode**: start with `learn_mode: true`, call each directory entry
-   once from the intercom, copy *your* family's `room_id` from the log (or the
-   *Last ring room_id* sensor) into `family.match.room_ids`, then set
-   `learn_mode: false`.
+4. **Entry name**: set `family.name` to the name of your directory entry
+   (or list it in `family.match.directory_names`). With `learn_mode: true`
+   press your entry: the log (and the *Last ring entry* sensor) shows
+   `entry='…' -> MATCH`. Then set `learn_mode: false`.
 5. **Doors** (optional): learn mode also prints one ready line per door,
    e.g. `unlock.doors "Portone=0ed545f8-…"`; set `unlock.enabled: true`
    and list your doors ([details](docs/home-assistant.md#3-doors)).
@@ -220,10 +220,10 @@ the same options (match rules directly under `family`).
 | `access.token` | – | This family's API token. Env override: `FAMILY_ROUTER_ACCESS_TOKEN` |
 | `access.tls_fingerprint` | `""` | SHA-256 of the console certificate (colons allowed). **Recommended** |
 | `access.verify_ssl` / `access.ca_file` | `false` / `""` | CA verification instead of pinning |
-| `family.name` / `family.id` | – | Display name / topic id (`a-z`, `0-9`, `_`; derived from the name if empty) |
-| `family.match.room_ids` | `[]` | `room_id`s of this family's directory entries |
-| `family.match.door_guard_ids` | `[]` | Ring if one of these IDs is in `door_guard_ids` |
+| `family.name` / `family.id` | – | Name / topic id (`a-z`, `0-9`, `_`; derived from the name if empty). Without other rules, `name` is also the directory entry name |
+| `family.match.directory_names` | `[]` | Directory entry names of this family (case and extra spaces ignored) |
 | `family.match.device_ids` | `[]` | Only react to these intercom device IDs |
+| `family.match.room_ids` / `door_guard_ids` | `[]` | Obsolete rules for old configurations (`room_id` changes on every call) |
 | `family.match.ring_all` | `false` | Ring on every call (single-family building) |
 | `mqtt.host` / `mqtt.port` | – / `1883` | The family's broker. Add-on: empty = Home Assistant broker |
 | `mqtt.username` / `mqtt.password` | `""` | Broker credentials |
@@ -239,7 +239,7 @@ the same options (match rules directly under `family`).
 | `unlock.actor_name` | `<name> (family router)` | Name shown in the Access logs |
 | `unlock.cooldown_seconds` | `3` | Ignore repeated presses (per door) |
 | `unlock.relock_seconds` | `5` | Seconds the lock shows *unlocked* before *locked* again (1–60) |
-| `learn_mode` | `false` | Log/publish the IDs of every call |
+| `learn_mode` | `false` | Log/publish the pressed entry of every call (add-on default: `true`) |
 | `call_timeout_seconds` | `60` | Close a call that never received an end event |
 | `log_level` | `info` | `debug`, `info`, `warning`, `error` |
 
@@ -250,10 +250,10 @@ the same options (match rules directly under `family`).
 | Topic | Direction | Payload |
 | --- | --- | --- |
 | `<base>/status` | out, retained | `online` / `offline` (Last Will) |
-| `<base>/ring` | out | `{"event_type":"ring","request_id","room_id","door_name","device_name"}` |
+| `<base>/ring` | out | `{"event_type":"ring","request_id","directory_name","room_id","door_name","device_name"}` |
 | `<base>/call` | out, retained | `ON` / `OFF` |
 | `<base>/call_result` | out | `{"event_type":"answered_elsewhere\|unlocked\|rejected\|canceled\|timeout\|expired\|unknown","reason_code","request_id"}` |
-| `<base>/learn` | out, retained | IDs of the last call (learn mode only) |
+| `<base>/learn` | out, retained | Entry name and IDs of the last call (learn mode only) |
 | `<base>/unlock/<door>/set` | in | `PRESS` or `UNLOCK` opens; `LOCK` only refreshes the state; retained messages are ignored and cleared |
 | `<base>/unlock/<door>/state` | out, retained | `LOCKED` / `UNLOCKED` / `JAMMED` |
 | `<base>/unlock/<door>/result` | out | `{"ok":true,"door":"portone","time":…}` or `{"ok":false,"door":…,"error":…}` |
@@ -267,10 +267,12 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 ## Security
 
 - **One API token per family**, with only the permissions it needs:
-  `view:device` (notifications) and, only if unlock is wanted, `view:space` +
-  `edit:space`. Never use an admin account.
-- Each token can see the notification stream of the intercom (which entry was
-  called and when), but each router only acts on its own calls.
+  `view:device` (notifications), `view:system_log` (pressed entry) and, only
+  if unlock is wanted, `view:space` + `edit:space`. Never use an admin
+  account.
+- Each token can see the notification stream and the **whole system log** of
+  Access (calls of every family, door openings, admin activity). Each router
+  only acts on its own calls, but give each token only to its family.
 - **Pin the console certificate** (`access.tls_fingerprint`).
 - The unlock command travels over the family's broker: **disable anonymous
   access** and use one password per client (the stack does this).
@@ -279,13 +281,14 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 
 ## Known limitations
 
-- **Real hardware**: the meaning of `room_id` is inferred from the official
-  API reference (the *Trigger Doorbell* endpoint identifies a directory entry
-  by `room_name`). Public captures from a G2 Pro reader show values like
-  `WR-<device MAC>-<random>` that differ between rings, so `room_id` might
-  be created per call: calling the same entry twice settles it. If it is
-  not stable per entry, `door_guard_ids` (the call receivers) is the
-  fallback rule.
+- **Real hardware**: reading the pressed entry from the system log is
+  confirmed on a G3 Intercom; the router 0.3.0 itself still needs a run on
+  real hardware. It rings after the entry is written to the log, usually
+  within a second or two.
+- **Calls that only ring Intercom Viewers** may produce no WebSocket
+  notification (reported on a UA Intercom), so the router would not see
+  them: give every entry at least one phone (app user) among its receivers.
+- **Entry names** must be different for each family on the same intercom.
 - **Apple Home, automatic rings**: homebridge-unifi-protect ≥ 8.0 rings
   HomeKit for *every* intercom press, and its `Doorbell.Mute` switch also
   silences MQTT-triggered rings (checked in the 8.4.0 source). Per-family
