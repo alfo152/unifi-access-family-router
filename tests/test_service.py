@@ -474,13 +474,19 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                                "meta": {"target_field": ["thumbnail"]}})
         # 1. no notification, only the door thumbnail update; the log entry
         #    becomes searchable a moment later
-        await self.access.emit(location)
-        await asyncio.sleep(0.05)
-        hits.append(self.log_hit("famiglia a", "viewer-1"))
-        await until(lambda: f"unifi/protect/{MAC}/doorbell/set" in mqtt.topics())
+        with self.assertLogs("family_router.service", level="INFO") as logs:
+            await self.access.emit(location)
+            await asyncio.sleep(0.05)
+            hits.append(self.log_hit("famiglia a", "viewer-1", published=_time.time() - 3))
+            await until(lambda: f"unifi/protect/{MAC}/doorbell/set" in mqtt.topics())
         ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
         self.assertEqual((ring["source"], ring["directory_name"]), ("system_log", "famiglia a"))
         self.assertEqual(ring["request_id"], "log-viewer-1")
+        # the intercom's name from the log target fills device_name
+        self.assertEqual(ring["device_name"], "G3")
+        # the log tells which path found the call and how long after the press
+        line = next(x for x in logs.output if "came without a notification" in x)
+        self.assertRegex(line, r"found by thumbnail 3\.\d s after the press")
 
         # 2. a notified call: the burst from its thumbnail update must not ring it twice
         before = len([p for p in mqtt.published if p[0] == f"{BASE}/ring"])
@@ -497,6 +503,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.access.emit(json.dumps({"event": "access.logs.add",
                                                "data": self.log_hit("Famiglia B", "pushed-1")}))
         self.assertIn("came without a notification", "\n".join(logs.output))
+        self.assertIn("found by access.logs.add", "\n".join(logs.output))
         rings = [p for p in mqtt.published if p[0] == f"{BASE}/ring"]
         self.assertEqual(len(rings), before + 1)
         self.assertTrue(service._resolver.is_used("pushed-1"))  # type: ignore[union-attr]
@@ -512,10 +519,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.access.emit(ring_message("WR-x-2", "slow", create_time=int(_time.time())))
         self.assertTrue(service._pending)
         async with service._scan_lock:
-            self.assertFalse(service._route_missed(service._finder.offer(hits)))  # type: ignore[union-attr]
+            self.assertFalse(service._route_missed(service._finder.offer(hits), "poll"))  # type: ignore[union-attr]
         with self.assertLogs("family_router.directory", level="WARNING"):
             await until(lambda: not service._pending)  # lookup gives up (own entry never came)
-        self.assertTrue(await service._scan_missed())
+        with self.assertLogs("family_router.service", level="INFO") as logs:
+            self.assertTrue(await service._scan_missed("poll"))
+        self.assertRegex("\n".join(logs.output), r"found by poll 3\d\.\d s after the press")
         await until(lambda: any(p[0] == f"{BASE}/ring" for p in mqtt.published))
         ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
         self.assertEqual(ring["request_id"], "log-viewer-2")

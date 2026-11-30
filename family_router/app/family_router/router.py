@@ -13,7 +13,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from .config import Config, DoorConfig
 from .directory import normalize_name
@@ -35,6 +35,18 @@ RESULT_EVENT_TYPES: tuple[str, ...] = (
 )
 
 _SEEN_TTL = 600.0
+
+
+def _found_note(ring: RingEvent) -> str:
+    """Learn line note for calls found in the system log, e.g. by which path."""
+
+    if ring.source != "system_log":
+        return ""
+    how = f" by {ring.found_by}" if ring.found_by else ""
+    after = (
+        f" {ring.found_after:.1f} s after the press" if ring.found_after is not None else ""
+    )
+    return f" [no notification: found in the system log{how}{after}]"
 
 
 @dataclass(frozen=True)
@@ -181,7 +193,7 @@ class FamilyRouter:
         out: list[Publish] = []
 
         if self._config.learn_mode:
-            info = {
+            info: dict[str, Any] = {
                 "request_id": ring.request_id,
                 "source": ring.source,
                 "directory_name": ring.directory_name,
@@ -194,15 +206,16 @@ class FamilyRouter:
                 "create_time": ring.create_time,
                 "matched": matched,
             }
+            if ring.source == "system_log":
+                info["found_by"] = ring.found_by
+                info["found_after"] = ring.found_after
             _LOGGER.warning(
                 "LEARN: ring on %s (%s) entry='%s' door_guard_ids=%s%s -> %s%s",
                 ring.door_name or ring.device_name or ring.device_id or "?",
                 ring.device_id or "?",
                 ring.directory_name or "?",
                 ",".join(ring.door_guard_ids) or "-",
-                " [no notification: found in the system log]"
-                if ring.source == "system_log"
-                else "",
+                _found_note(ring),
                 "MATCH" if matched else "no match",
                 (
                     f' (add-on: family.directory_names "{ring.directory_name}")'

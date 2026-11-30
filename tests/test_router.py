@@ -4,7 +4,7 @@ import json
 from dataclasses import replace
 import unittest
 
-from family_router.events import parse_message
+from family_router.events import RingEvent, parse_message
 from family_router.router import FamilyRouter, Publish
 
 from .support import MAC, ROOM_A, ROOM_B, ROOM_C, end_message, make_config, ring_message
@@ -184,6 +184,18 @@ class RouterTests(unittest.TestCase):
         self.assertTrue(out[0].retain)
         self.assertIn("entry='Interno 3'", logs.output[0])
         self.assertIn('family.directory_names "Interno 3"', logs.output[0])
+        self.assertNotIn("found_by", info)  # notified calls: no system log note
+
+        # a call found in the system log: the line says by which path and when
+        assert isinstance(ring, RingEvent)
+        found = replace(ring, request_id="log-1", source="system_log",
+                        found_by="thumbnail", found_after=3.04)
+        with self.assertLogs("family_router.router", level="WARNING") as logs:
+            out = router.handle(found)
+        self.assertIn("[no notification: found in the system log by thumbnail "
+                      "3.0 s after the press]", logs.output[0])
+        info = json.loads(out[0].payload)
+        self.assertEqual((info["found_by"], info["found_after"]), ("thumbnail", 3.04))
 
         # learn mode with a rule: still rings and reports a match
         cfg = parse_config({**raw_config(), "learn_mode": True}, env={})

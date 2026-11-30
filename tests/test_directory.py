@@ -92,6 +92,8 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(entry.published_ms, int(NOW * 1000))
         self.assertIn(INTERCOM, entry.device_ids)
         self.assertEqual((entry.intercom_id, entry.door_name), (INTERCOM, "Portone"))
+        self.assertEqual((entry.intercom_name, entry.intercom_type),
+                         ("G3 Intercom", "UA-G3-Intercom"))
 
     def test_normalize_name(self) -> None:
         self.assertEqual(normalize_name("  Famiglia   ROSSI "), normalize_name("famiglia rossi"))

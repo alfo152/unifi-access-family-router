@@ -1,9 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 - 2026-11-30
 
 ### English
 
+- **0.4.0 tested on a real G3 Intercom** (thanks to Zoltun): a call to an
+  entry that rings only Intercom Viewers was found in the system log and
+  rang its family about 3 s after the press; a normal call rang exactly
+  once, with no duplicate from the system log.
+- Calls found in the system log now say **what found them** and **how long
+  after the press**: `thumbnail` (reads after a door thumbnail update),
+  `access.logs.add` (entry pushed by the console) or `poll` (the regular
+  check). Shown in the log line, in the learn mode line
+  (`[no notification: found in the system log by thumbnail 3.0 s after the
+  press]`) and in the "Last ring entry" attributes (`found_by`,
+  `found_after`). If it is often `poll`, lower `log_poll_seconds`.
+  Suggested by Zoltun.
+- Calls found in the system log now fill `device_name` (and `device_type`)
+  with the intercom named in the log entry, as notified calls already did.
+  Suggested by Zoltun.
 - `tools/watch_calls.py` 2.2: optional **webhook test** (`--webhook [PORT]`).
   It registers a temporary Access webhook (`access.doorbell.incoming` and
   related events), shows each event with its payload, matches it with the
@@ -15,6 +30,23 @@
 
 ### Italiano
 
+- **0.4.0 provata su un G3 Intercom vero** (grazie a Zoltun): una chiamata a
+  una voce che fa squillare solo gli Intercom Viewer è stata trovata nel
+  registro di sistema e ha fatto squillare la sua famiglia circa 3 s dopo la
+  pressione; una chiamata normale ha squillato una volta sola, senza doppioni
+  dal registro di sistema.
+- Le chiamate trovate nel registro di sistema ora dicono **cosa le ha
+  trovate** e **dopo quanto dalla pressione**: `thumbnail` (letture dopo
+  l'aggiornamento della foto della porta), `access.logs.add` (voce mandata
+  dalla console) o `poll` (controllo regolare). Si vede nella riga del log,
+  nella riga della modalità apprendimento
+  (`[no notification: found in the system log by thumbnail 3.0 s after the
+  press]`) e negli attributi di "Last ring entry" (`found_by`,
+  `found_after`). Se è spesso `poll`, abbassa `log_poll_seconds`.
+  Suggerito da Zoltun.
+- Le chiamate trovate nel registro di sistema ora riempiono `device_name` (e
+  `device_type`) con il citofono indicato nella voce del registro, come già
+  facevano le chiamate con avviso. Suggerito da Zoltun.
 - `tools/watch_calls.py` 2.2: **prova dei webhook** facoltativa
   (`--webhook [PORTA]`). Registra un webhook di Access temporaneo
   (`access.doorbell.incoming` ed eventi collegati), mostra ogni evento con il

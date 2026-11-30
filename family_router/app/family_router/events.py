@@ -68,6 +68,10 @@ class RingEvent:
     directory_id: str = ""
     #: "notification" (access.remote_view) or "system_log" (no notification)
     source: str = "notification"
+    #: system log calls only: what found the call ("thumbnail",
+    #: "access.logs.add" or "poll") and how many seconds after the press
+    found_by: str = ""
+    found_after: float | None = None
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 

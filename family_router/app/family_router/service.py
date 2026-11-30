@@ -103,11 +103,13 @@ class Service:
         resolver: DirectoryResolver | None = None,
         finder: MissedCallFinder | None = None,
         burst_waits: tuple[float, ...] = DEFAULT_WAITS,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
         self.router = FamilyRouter(config, clock=clock)
         self.topics = self.router.topics
         self._clock = clock
+        self._wall_clock = wall_clock
         self._expiry_interval = expiry_interval
         self._mqtt_initial_backoff = mqtt_initial_backoff
         self._mqtt_max_backoff = mqtt_max_backoff
@@ -192,7 +194,9 @@ class Service:
             if self._finder is not None:
                 if event.kind == "log":
                     async with self._scan_lock:
-                        self._route_missed(self._finder.offer(event.entries))
+                        self._route_missed(
+                            self._finder.offer(event.entries), "access.logs.add"
+                        )
                 else:
                     self._start_burst()
             return
@@ -235,8 +239,13 @@ class Service:
 
     # ------------------------------------------ calls without notification
 
-    def _route_missed(self, entries: list[CallEntry]) -> bool:
-        """Route log-only calls; ``False`` if postponed. Call with the lock held."""
+    def _route_missed(self, entries: list[CallEntry], found_by: str) -> bool:
+        """Route log-only calls; ``False`` if postponed. Call with the lock held.
+
+        ``found_by`` names what found them: "thumbnail" (reads after a door
+        thumbnail update), "access.logs.add" (entry pushed on the WebSocket)
+        or "poll" (the regular check every ``log_poll_seconds``).
+        """
 
         if not entries:
             return False
@@ -245,30 +254,40 @@ class Service:
             # or that entry could be taken for a call without notification.
             return False
         assert self._resolver is not None
+        now = self._wall_clock()
         for entry in entries:
             self._resolver.mark_used(entry.log_id)
+            # console and router clocks may differ a little: never negative
+            delay = round(max(0.0, now - entry.published_ms / 1000.0), 1)
             ring = RingEvent(
                 request_id=f"log-{entry.log_id}",
                 room_id="",
                 device_id=entry.intercom_id,
+                device_name=entry.intercom_name,
+                device_type=entry.intercom_type,
                 door_name=entry.door_name,
                 create_time=entry.published_ms // 1000,
                 directory_name=entry.name,
                 directory_id=entry.entry_id,
                 source="system_log",
+                found_by=found_by,
+                found_after=delay,
             )
             _LOGGER.info(
                 "Call to entry '%s' came without a notification (an entry that rings "
-                "only Intercom Viewers?): routing it from the system log",
+                "only Intercom Viewers?): found by %s %.1f s after the press, routing "
+                "it from the system log",
                 entry.name,
+                found_by,
+                delay,
             )
             self._enqueue(self.router.handle(ring))
         return True
 
-    async def _scan_missed(self) -> bool:
+    async def _scan_missed(self, found_by: str) -> bool:
         assert self._finder is not None
         async with self._scan_lock:
-            return self._route_missed(await self._finder.scan())
+            return self._route_missed(await self._finder.scan(), found_by)
 
     def _start_burst(self) -> None:
         """A call may have just happened: read the log a few times soon."""
@@ -280,7 +299,7 @@ class Service:
     async def _burst(self) -> None:
         for wait in (0.0, *self._burst_waits):
             await asyncio.sleep(wait)
-            if await self._scan_missed():
+            if await self._scan_missed("thumbnail"):
                 return
 
     async def _poll_loop(self) -> None:
@@ -288,13 +307,13 @@ class Service:
 
         if self._finder is None:
             return
-        await self._scan_missed()
+        await self._scan_missed("poll")
         interval = self.config.log_poll_seconds
         if interval <= 0:
             return
         while True:
             await asyncio.sleep(interval)
-            await self._scan_missed()
+            await self._scan_missed("poll")
 
     def _on_access_state(self, connected: bool) -> None:
         self.access_connected = connected

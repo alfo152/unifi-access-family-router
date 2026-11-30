@@ -25,14 +25,14 @@ Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.
 
-> **Stato:** 0.4.0. **Provato su un G3 Intercom vero**: lo smistamento per
-> **nome della voce della rubrica** (letto dal registro di sistema di Access)
-> ha fatto squillare solo la famiglia della voce premuta, 3 pressioni su 3
-> ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)).
-> La 0.4.0 aggiunge le chiamate alle voci che fanno squillare **solo gli
-> Intercom Viewer**, che non mandano nessun avviso: vengono trovate nel
-> registro di sistema (da confermare su hardware vero). Leggi i
-> [limiti da conoscere](#limiti-da-conoscere) e la
+> **Stato:** 0.4.1. **Provato su un G3 Intercom vero** con l'add-on
+> ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)):
+> lo smistamento per **nome della voce della rubrica** (letto dal registro di
+> sistema di Access) ha fatto squillare solo la famiglia della voce premuta,
+> una chiamata normale ha squillato una volta sola, e una chiamata a una voce
+> che fa squillare **solo gli Intercom Viewer** (senza avviso) è stata
+> trovata nel registro di sistema e ha squillato circa 3 s dopo la
+> pressione. Leggi i [limiti da conoscere](#limiti-da-conoscere) e la
 > [lista di prova](docs/it/testing-checklist.md).
 
 [![Aggiungi il repository a Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
@@ -48,15 +48,16 @@ volta la voce B** e
 Cosa vogliamo ancora sapere:
 
 - il router fa squillare **solo** la famiglia della voce premuta (confermato
-  una volta su una G3: altri resoconti sono benvenuti)?
+  su una G3: altri resoconti sono benvenuti)?
 - quanto tempo passa tra la pressione e lo squillo?
-- una voce che fa squillare **solo gli Intercom Viewer** (nessun telefono
-  tra i destinatari) squilla anche lei, e dopo quanto? La riga del log dice
-  `[no notification: found in the system log]`.
+- per una voce che fa squillare **solo gli Intercom Viewer** (nessun
+  telefono tra i destinatari): cosa ha trovato la chiamata e dopo quanto?
+  La riga del log dice, per esempio,
+  `[no notification: found in the system log by thumbnail 3.0 s after the press]`.
 
 ### Add-on del router
 
-Installa l'add-on (0.4.0 o successivo), dagli un token con **view:device** e
+Installa l'add-on (0.4.1 o successivo), dagli un token con **view:device** e
 **view:system_log**, e metti in `family.name` il nome di una voce della
 rubrica. Con `learn_mode: true` (impostazione di partenza) il log mostra
 ogni chiamata:
@@ -330,17 +331,18 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 
 ## Limiti da conoscere
 
-- **Hardware vero**: la lettura della voce premuta dal registro di sistema
-  è confermata su un G3 Intercom; il router va ancora provato su
-  hardware vero. Squilla quando la voce si può leggere dal registro: su una
-  G3 vera ci sono voluti fino a 3 s per quasi tutte le pressioni e circa
-  10 s per una, quindi il router la cerca per circa 15 s.
+- **Ritardo dello squillo**: il router squilla quando la voce premuta si
+  può leggere dal registro di sistema. Su una G3 vera ci sono voluti circa
+  3 s per quasi tutte le pressioni e circa 10 s per una, quindi il router la
+  cerca per circa 15 s.
 - **Chiamate che fanno squillare solo gli Intercom Viewer**: non mandano
   nessuna notifica WebSocket (confermato su una G3). Il router le trova nel
   registro di sistema quando cambia la foto della porta (pochi secondi) o al
-  controllo regolare successivo (`log_poll_seconds`, ogni 10 s di base),
-  quindi possono squillare un po' dopo le altre chiamate. Non ancora
-  confermato su hardware vero.
+  controllo regolare successivo (`log_poll_seconds`, ogni 10 s di base). Su
+  una G3 vera una chiamata così ha squillato circa 3 s dopo la pressione,
+  mentre il Viewer squilla subito. La riga del log dice cosa ha trovato la
+  chiamata (`thumbnail`, `access.logs.add` o `poll`) e dopo quanto: se è
+  spesso `poll`, abbassa `log_poll_seconds`.
 - **I nomi delle voci** devono essere diversi per ogni famiglia sullo stesso
   citofono.
 - **Apple Casa, squilli automatici**: homebridge-unifi-protect ≥ 8.0 fa

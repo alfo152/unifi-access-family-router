@@ -23,13 +23,13 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.4.0. **Tested on a real G3 Intercom**: routing by
-> **directory entry name** (read from the Access system log) rang only the
-> pressed entry's family, 3 presses out of 3
-> ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)).
-> 0.4.0 adds calls to entries that ring **only Intercom Viewers**, which send
-> no notification: they are found in the system log (still to be confirmed on
-> real hardware). See [Known limitations](#known-limitations) and the
+> **Status:** 0.4.1. **Tested on a real G3 Intercom** with the add-on
+> ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)):
+> routing by **directory entry name** (read from the Access system log)
+> rang only the pressed entry's family, a normal call rang exactly once, and
+> a call to an entry that rings **only Intercom Viewers** (no notification)
+> was found in the system log and rang about 3 s after the press. See
+> [Known limitations](#known-limitations) and the
 > [test checklist](docs/testing-checklist.md).
 
 [![Open your Home Assistant instance and show the add add-on repository dialog with this repository pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
@@ -45,15 +45,16 @@ twice and entry B once**, and
 What we still want to know:
 
 - does the router ring **only** the family whose entry was pressed (confirmed
-  once on a G3: more reports welcome)?
+  on one G3: more reports welcome)?
 - how long after the press does it ring?
-- does an entry that rings **only Intercom Viewers** (no phone among its
-  receivers) ring too, and after how long? The log line says
-  `[no notification: found in the system log]`.
+- for an entry that rings **only Intercom Viewers** (no phone among its
+  receivers): what found the call and after how long? The log line says,
+  for example,
+  `[no notification: found in the system log by thumbnail 3.0 s after the press]`.
 
 ### Router add-on
 
-Install the add-on (0.4.0 or later), give it a token with **view:device**
+Install the add-on (0.4.1 or later), give it a token with **view:device**
 and **view:system_log**, and set `family.name` to the name of one directory
 entry. With `learn_mode: true` (the default) the log shows every call:
 
@@ -292,16 +293,17 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 
 ## Known limitations
 
-- **Real hardware**: reading the pressed entry from the system log is
-  confirmed on a G3 Intercom; the router itself still needs a run on
-  real hardware. It rings once the entry can be read from the log: on a
-  real G3 this took up to 3 s for most presses and about 10 s for one, so
-  the router keeps looking for about 15 s.
+- **Ring delay**: the router rings once the pressed entry can be read from
+  the system log. On a real G3 this took about 3 s for most presses and
+  about 10 s for one, so the router keeps looking for about 15 s.
 - **Calls that only ring Intercom Viewers** send no WebSocket notification
   (confirmed on a G3). The router finds them in the system log when the
   door thumbnail changes (a few seconds) or at the next regular check
-  (`log_poll_seconds`, every 10 s by default), so they may ring a little
-  later than other calls. Not yet confirmed on real hardware.
+  (`log_poll_seconds`, every 10 s by default). On a real G3 such a call
+  rang about 3 s after the press, while the Viewer itself rings at once.
+  The log line says what found the call (`thumbnail`, `access.logs.add` or
+  `poll`) and how long after the press: if it is often `poll`, lower
+  `log_poll_seconds`.
 - **Entry names** must be different for each family on the same intercom.
 - **Apple Home, automatic rings**: homebridge-unifi-protect ≥ 8.0 rings
   HomeKit for *every* intercom press, and its `Doorbell.Mute` switch also

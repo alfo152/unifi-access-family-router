@@ -44,7 +44,10 @@ How it works: the router reads the pressed entry from the Access **system
 log** (official API), right after the ring. `room_id` changes on every call,
 so it is no longer used. A call to an entry that rings **only Intercom
 Viewers** sends no notification: the router finds it in the system log when
-the door thumbnail changes, or at the next check (`log_poll_seconds`).
+the door thumbnail changes, or at the next check (`log_poll_seconds`). The
+log says what found it (`thumbnail`, `access.logs.add` or `poll`) and how
+many seconds after the press: if it is often `poll`, lower
+`log_poll_seconds`.
 
 ## Options
 
@@ -145,7 +148,9 @@ di Access (API ufficiale), subito dopo lo squillo. Il `room_id` cambia a ogni
 chiamata, quindi non si usa più. Una chiamata a una voce che fa squillare
 **solo gli Intercom Viewer** non manda nessun avviso: il router la trova nel
 registro di sistema quando cambia la foto della porta, o al controllo
-successivo (`log_poll_seconds`).
+successivo (`log_poll_seconds`). Il log dice cosa l'ha trovata
+(`thumbnail`, `access.logs.add` o `poll`) e quanti secondi dopo la
+pressione: se è spesso `poll`, abbassa `log_poll_seconds`.
 
 ## Opzioni
 

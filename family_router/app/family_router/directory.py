@@ -64,6 +64,9 @@ class CallEntry:
     #: the intercom that placed the call and its door, when the log names them
     intercom_id: str = ""
     door_name: str = ""
+    #: the intercom's display name and model (e.g. "UA-G3-Intercom")
+    intercom_name: str = ""
+    intercom_type: str = ""
 
 
 def _obj(value: Any) -> Mapping[str, Any]:
@@ -87,6 +90,8 @@ def parse_call_entries(hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
         name = ""
         entry_id = ""
         intercom = ""
+        intercom_name = ""
+        intercom_type = ""
         door = ""
         devices: set[str] = set()
         targets = source.get("target")
@@ -101,6 +106,8 @@ def parse_call_entries(hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
                     door = str(target.get("display_name") or "").strip()
                 elif "intercom" in kind_of and not intercom:
                     intercom = str(target.get("id") or "").strip()
+                    intercom_name = str(target.get("display_name") or "").strip()
+                    intercom_type = str(target.get("type") or "").strip()
                 for key in ("id", "alternate_id"):
                     norm = _norm_id(target.get(key))
                     if norm:
@@ -110,7 +117,15 @@ def parse_call_entries(hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
         log_id = str(hit.get("_id") or f"{int(published)}|{entry_id}|{name}")
         entries.append(
             CallEntry(
-                log_id, int(published), name, entry_id, frozenset(devices), intercom, door
+                log_id,
+                int(published),
+                name,
+                entry_id,
+                frozenset(devices),
+                intercom,
+                door,
+                intercom_name,
+                intercom_type,
             )
         )
     return entries

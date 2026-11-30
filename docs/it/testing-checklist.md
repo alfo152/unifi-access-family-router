@@ -23,8 +23,10 @@ riga per **ciascuna** famiglia.
       stata trovata: scrivilo nel resoconto.
 - [ ] Una voce che fa squillare **solo gli Intercom Viewer** (nessun
       telefono) fa squillare lo stesso la sua famiglia, con
-      `[no notification: found in the system log]` nella riga del log.
-      Annota quanto tempo ci ha messo, e segnalalo se non squilla.
+      `[no notification: found in the system log by …]` nella riga del
+      log. La riga dice cosa ha trovato la chiamata (`thumbnail`,
+      `access.logs.add` o `poll`) e dopo quanto dalla pressione: scrivilo
+      nel resoconto, e segnalalo se non squilla.
 - [ ] Una chiamata normale non squilla mai due volte (una dall'avviso, una
       dal registro di sistema).
 

@@ -21,8 +21,10 @@ for **each** family.
       to 3 s, sometimes about 10 s). The log says after how many seconds the
       entry was found: please include it in your report.
 - [ ] An entry that rings **only Intercom Viewers** (no phone) still rings
-      its family, with `[no notification: found in the system log]` in the
-      log line. Note how long it took, and report it if it does not ring.
+      its family, with `[no notification: found in the system log by …]`
+      in the log line. The line says what found the call (`thumbnail`,
+      `access.logs.add` or `poll`) and how long after the press: include it
+      in your report, and report it if it does not ring.
 - [ ] A normal call never rings twice (once from the notification, once
       from the system log).
 
