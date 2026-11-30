@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### English
+
+- `tools/watch_calls.py` 2.2: optional **webhook test** (`--webhook [PORT]`).
+  It registers a temporary Access webhook (`access.doorbell.incoming` and
+  related events), shows each event with its payload, matches it with the
+  notified call of the same press, looks up the entry for webhooks that
+  come without a notification and removes the webhook at the end. The goal:
+  find out whether calls to entries that ring only Intercom Viewers send a
+  webhook, which would let the router ring sooner than with log polling.
+  The token needs `view:webhook` and `edit:webhook` for this test only.
+
+### Italiano
+
+- `tools/watch_calls.py` 2.2: **prova dei webhook** facoltativa
+  (`--webhook [PORTA]`). Registra un webhook di Access temporaneo
+  (`access.doorbell.incoming` ed eventi collegati), mostra ogni evento con il
+  suo contenuto, lo abbina alla chiamata con avviso della stessa pressione,
+  cerca la voce per i webhook che arrivano senza avviso e alla fine toglie il
+  webhook. Lo scopo: capire se le chiamate alle voci che fanno squillare solo
+  gli Intercom Viewer mandano un webhook, così il router potrebbe squillare
+  prima che leggendo il registro. Solo per questa prova il token deve avere
+  `view:webhook` ed `edit:webhook`.
+
 ## 0.4.0 - 2026-11-29
 
 ### English

@@ -4,7 +4,9 @@
 // Control: JSON lines on stdin. Events: JSON lines on stdout.
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
+const http = require("http");
 const https = require("https");
 const readline = require("readline");
 
@@ -14,7 +16,7 @@ const { WebSocketServer } = require(wsPath);
 const [certFile, keyFile, tokensJson, portArg] = process.argv.slice(2);
 // tokens: ["t1", ...] (all permissions) or {"t1": ["view:device", ...], ...}
 const tokenSpec = JSON.parse(tokensJson || "[]");
-const ALL_SCOPES = ["view:device", "view:space", "edit:space", "view:system_log"];
+const ALL_SCOPES = ["view:device", "view:space", "edit:space", "view:system_log", "view:webhook", "edit:webhook"];
 const scopes = {};
 if (Array.isArray(tokenSpec)) tokenSpec.forEach((t) => (scopes[t] = ALL_SCOPES));
 else Object.assign(scopes, tokenSpec);
@@ -42,6 +44,10 @@ const DOORS = [
 ];
 const NOTIFY_PATH = "/api/v1/developer/devices/notifications";
 const LOGS_PATH = "/api/v1/developer/system/logs";
+const WEBHOOKS_PATH = "/api/v1/developer/webhooks/endpoints";
+// registered webhook endpoints: {id, name, endpoint, events, secret}
+const WEBHOOKS = [];
+let hookSeq = 0;
 // system log entries, as the official API returns them (newest first)
 const LOGS = [];
 let logSeq = 0;
@@ -94,6 +100,34 @@ server.on("request", (req, res) => {
         (h) => h._source.event.published >= since && h._source.event.published <= until
       );
       return reply(200, { code: "SUCCESS", data: { hits }, msg: "success" });
+    }
+    if (req.url === WEBHOOKS_PATH && req.method === "GET") {
+      if (!granted.includes("view:webhook")) return reply(403, { code: "CODE_FORBIDDEN", msg: "forbidden" });
+      return reply(200, { code: "SUCCESS", data: WEBHOOKS.map(({ secret, ...rest }) => rest), msg: "success" });
+    }
+    if (req.url === WEBHOOKS_PATH && req.method === "POST") {
+      if (!granted.includes("edit:webhook")) return reply(403, { code: "CODE_FORBIDDEN", msg: "forbidden" });
+      if (!parsed || !parsed.endpoint || !parsed.name || !Array.isArray(parsed.events))
+        return reply(200, { code: "CODE_PARAMS_INVALID", msg: "invalid parameters" });
+      hookSeq += 1;
+      const hook = {
+        id: "hook-" + hookSeq,
+        name: parsed.name,
+        endpoint: parsed.endpoint,
+        events: parsed.events,
+        headers: parsed.headers || {},
+        secret: "secret-" + hookSeq,
+      };
+      WEBHOOKS.push(hook);
+      return reply(200, { code: "SUCCESS", data: hook, msg: "success" });
+    }
+    const wm = req.url.match(/^\/api\/v1\/developer\/webhooks\/endpoints\/([^/]+)$/);
+    if (wm && req.method === "DELETE") {
+      if (!granted.includes("edit:webhook")) return reply(403, { code: "CODE_FORBIDDEN", msg: "forbidden" });
+      const index = WEBHOOKS.findIndex((h) => h.id === decodeURIComponent(wm[1]));
+      if (index < 0) return reply(200, { code: "CODE_NOT_EXISTS", msg: "not found" });
+      WEBHOOKS.splice(index, 1);
+      return reply(200, { code: "SUCCESS", data: null, msg: "success" });
     }
     const m = req.url.match(/^\/api\/v1\/developer\/doors\/([^/]+)\/unlock$/);
     if (req.method === "PUT" && m) {
@@ -202,6 +236,27 @@ rl.on("line", (line) => {
           ],
         },
       });
+      break;
+    }
+    case "webhook": {
+      // POST an event to every endpoint subscribed to it, signed like Access.
+      const body = JSON.stringify({ event: cmd.event, event_object_id: "obj-" + Date.now(), data: cmd.data || {} });
+      for (const hook of WEBHOOKS.filter((h) => h.events.includes(cmd.event))) {
+        const t = Math.floor(Date.now() / 1000);
+        const v1 = crypto.createHmac("sha256", hook.secret).update(t + "." + body).digest("hex");
+        const target = new URL(hook.endpoint);
+        const post = http.request(
+          { hostname: target.hostname, port: target.port, path: target.pathname, method: "POST",
+            headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
+                       Signature: "t=" + t + ",v1=" + v1 } },
+          (res) => {
+            res.resume();
+            report({ event: "webhook_sent", id: hook.id, status: res.statusCode, name: cmd.event });
+          }
+        );
+        post.on("error", (err) => report({ event: "webhook_error", id: hook.id, message: String(err) }));
+        post.end(body);
+      }
       break;
     }
     case "mute":

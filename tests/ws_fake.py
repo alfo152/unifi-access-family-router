@@ -101,6 +101,11 @@ class NodeAccessServer:
 
         await self.send(cmd="log_call", name=name, device_id=device_id, published=published_ms)
 
+    async def fire_webhook(self, event: str, data: dict[str, Any] | None = None) -> None:
+        """POST ``event`` to every registered webhook endpoint subscribed to it."""
+
+        await self.send(cmd="webhook", event=event, data=data or {})
+
     async def stop(self) -> None:
         if self._proc is None:
             return

@@ -11,8 +11,16 @@ tell entries apart).
 It only reads: the API token needs "view:device" (calls) and
 "view:system_log" (entry names), which cannot unlock doors.
 
+With --webhook it also tests the Access webhooks: it listens on a local port,
+registers a temporary webhook on the console (token permissions
+"view:webhook" and "edit:webhook", still no door access), shows every event
+the console sends and removes the webhook at the end. This checks whether
+calls to entries that ring only Intercom Viewers, which send no
+notification, at least send a webhook.
+
 Usage:
     python3 watch_calls.py CONSOLE_IP[:PORT] [--duration SECONDS] [--raw] [--lang en|it]
+                           [--webhook [PORT]] [--webhook-url URL]
 
 The API token is read from the UNIFI_ACCESS_TOKEN environment variable or
 asked for (hidden input). From the intercom call entry A twice and entry B
@@ -21,8 +29,10 @@ computer is set to Italian (or with --lang it), otherwise in English.
 
 IT: verifica autonoma che legge soltanto. Mostra ogni chiamata del citofono e
 il nome della voce della rubrica premuta (dal registro di sistema di Access).
-Il token serve con i permessi view:device e view:system_log. Messaggi in
-italiano se il computer è in italiano (oppure con --lang it).
+Il token serve con i permessi view:device e view:system_log. Con --webhook
+prova anche i webhook di Access (permessi view:webhook ed edit:webhook): il
+webhook di prova viene tolto alla fine. Messaggi in italiano se il computer
+è in italiano (oppure con --lang it).
 """
 
 from __future__ import annotations
@@ -36,17 +46,35 @@ import ipaddress
 import json
 import locale
 import os
+import queue
 import socket
 import ssl
 import struct
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-VERSION = "2.1"
+VERSION = "2.2"
 NOTIFY_PATH = "/api/v1/developer/devices/notifications"
 LOGS_PATH = "/api/v1/developer/system/logs"
 CALL_EVENT = "access.remotecall.request"
+WEBHOOK_PATH = "/api/v1/developer/webhooks/endpoints"
+WEBHOOK_NAME = "watch-calls test"
+WEBHOOK_EVENTS = [
+    "access.doorbell.incoming",
+    "access.doorbell.incoming.REN",
+    "access.doorbell.completed",
+    "access.door.unlock",
+]
+DOORBELL_EVENTS = {"access.doorbell.incoming", "access.doorbell.incoming.REN"}
+DEFAULT_WEBHOOK_PORT = 8765
+# A doorbell webhook and a notification at most this far apart are one press.
+MATCH_WINDOW = 10.0
+# Wait this long for the notification before calling a webhook "log-only".
+WEBHOOK_GRACE = 5.0
+MAX_WEBHOOK_BODY = 1 << 20
 # The entry is sometimes searchable only ~10 s after the press: read the log
 # again at about +0, 1, 2, 3, 4.5, 6, 8, 10, 12.5 and 15.5 s.
 LOOKUP_WAITS = (1.0, 1.0, 1.0, 1.5, 1.5, 2.0, 2.0, 2.5, 3.0)
@@ -62,7 +90,7 @@ REASONS = {
     108: "cancelled",
     400: "answered elsewhere",
 }
-REDACTED_KEYS = {"token", "channel"}
+REDACTED_KEYS = {"token", "channel", "secret"}
 
 # Messages shown to the person running the check (English / Italian).
 # The CALL/END lines are data and stay the same in every language.
@@ -100,6 +128,35 @@ MESSAGES: Dict[str, Dict[str, str]] = {
                      "log: please report it."),
         "result": "Result: {verdict}",
         "share": "You can share this summary: it contains no token or password.",
+        "wh_listening": "Webhook test: listening on port {port}, the console will send events to {url}",
+        "wh_port": ("Webhook test skipped: cannot listen on port {port} ({err}). Choose another "
+                    "port with --webhook PORT."),
+        "wh_registered": "Temporary webhook registered on the console (removed at the end).",
+        "wh_denied": ("Webhook test skipped: the token needs the view:webhook and edit:webhook "
+                      "permissions."),
+        "wh_failed": "Webhook test skipped: the console refused the webhook ({err}).",
+        "wh_removed": "Temporary webhook removed from the console.",
+        "wh_not_removed": ("Could not remove the temporary webhook ({err}): it is harmless, and "
+                           "the next run with --webhook removes it."),
+        "wh_match": "        doorbell webhook {secs:+.1f} s from the notification",
+        "wh_alone": ("        doorbell webhook without a notification (an entry that rings only "
+                     "Intercom Viewers?)"),
+        "wh_entry_in_payload": "        the webhook payload contains the entry name",
+        "wh_summary": "--- Webhooks ---",
+        "wh_counts": "Webhooks received: {total} (doorbell: {bell})",
+        "wh_calls": "Notified calls with a doorbell webhook: {n} of {calls}{delay}",
+        "wh_delay": " (from {lo:+.1f} to {hi:+.1f} s after the notification)",
+        "wh_alone_count": "Doorbell webhooks without a notification: {n}",
+        "wh_entry_yes": ("The webhook payload contains the entry name: please share one "
+                         "\"payload:\" line from above."),
+        "wh_entry_no": "The webhook payload does not contain the entry name.",
+        "wh_none": ("No webhook arrived: check that the console can reach this computer "
+                    "(firewall) and please report it."),
+        "wh_viewer": ("Webhooks arrive also for calls without a notification: the router can "
+                      "use them to ring sooner."),
+        "wh_ok": ("Webhooks arrive for notified calls. Also call an entry that rings only "
+                  "Intercom Viewers, to check that case."),
+        "wh_result": "Webhook result: {verdict}",
     },
     "it": {
         "prompt": "Token API di UniFi Access (non si vede mentre lo scrivi): ",
@@ -135,6 +192,36 @@ MESSAGES: Dict[str, Dict[str, str]] = {
                      "di sistema: segnalalo, per favore."),
         "result": "Risultato: {verdict}",
         "share": "Puoi condividere questo riepilogo: non contiene token né password.",
+        "wh_listening": ("Prova dei webhook: in ascolto sulla porta {port}, la console manderà "
+                         "gli eventi a {url}"),
+        "wh_port": ("Prova dei webhook saltata: non posso usare la porta {port} ({err}). "
+                    "Scegline un'altra con --webhook PORTA."),
+        "wh_registered": "Webhook di prova registrato sulla console (viene tolto alla fine).",
+        "wh_denied": ("Prova dei webhook saltata: il token deve avere i permessi view:webhook "
+                      "ed edit:webhook."),
+        "wh_failed": "Prova dei webhook saltata: la console ha rifiutato il webhook ({err}).",
+        "wh_removed": "Webhook di prova tolto dalla console.",
+        "wh_not_removed": ("Non sono riuscito a togliere il webhook di prova ({err}): non fa "
+                           "danni, e la prossima prova con --webhook lo toglie."),
+        "wh_match": "        webhook del campanello a {secs:+.1f} s dall'avviso",
+        "wh_alone": ("        webhook del campanello senza avviso (una voce che fa squillare "
+                     "solo gli Intercom Viewer?)"),
+        "wh_entry_in_payload": "        il contenuto del webhook riporta il nome della voce",
+        "wh_summary": "--- Webhook ---",
+        "wh_counts": "Webhook ricevuti: {total} (campanello: {bell})",
+        "wh_calls": "Chiamate con avviso e con webhook del campanello: {n} su {calls}{delay}",
+        "wh_delay": " (da {lo:+.1f} a {hi:+.1f} s dopo l'avviso)",
+        "wh_alone_count": "Webhook del campanello senza avviso: {n}",
+        "wh_entry_yes": ("Il contenuto del webhook riporta il nome della voce: condividi una "
+                         "riga \"payload:\" qui sopra, per favore."),
+        "wh_entry_no": "Il contenuto del webhook non riporta il nome della voce.",
+        "wh_none": ("Non è arrivato nessun webhook: controlla che la console raggiunga questo "
+                    "computer (firewall) e segnalalo, per favore."),
+        "wh_viewer": ("I webhook arrivano anche per le chiamate senza avviso: il router può "
+                      "usarli per squillare prima."),
+        "wh_ok": ("I webhook arrivano per le chiamate con avviso. Chiama anche una voce che fa "
+                  "squillare solo gli Intercom Viewer, per provare quel caso."),
+        "wh_result": "Risultato dei webhook: {verdict}",
     },
 }
 
@@ -421,6 +508,172 @@ def parse_entries(hits: Any) -> List[Tuple[str, int, str]]:
     return found
 
 
+def api_request(host: str, port: int, token: str, expected: Optional[str], method: str,
+                path: str, body: Any = None, timeout: float = 10.0) -> Tuple[int, Any]:
+    """One HTTPS call to the Access API: ``(HTTP status, parsed JSON or None)``."""
+
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    conn = http.client.HTTPSConnection(host, port, context=context, timeout=timeout)
+    try:
+        conn.connect()
+        if expected:
+            der = conn.sock.getpeercert(binary_form=True) or b""  # type: ignore[union-attr]
+            if hashlib.sha256(der).hexdigest() != expected:
+                raise ssl.SSLError("certificate fingerprint mismatch")
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json",
+                   "User-Agent": f"watch-calls/{VERSION}"}
+        payload = None
+        if body is not None:
+            payload = json.dumps(body)
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=payload, headers=headers)
+        response = conn.getresponse()
+        raw = response.read(4 * 1024 * 1024)
+        status = response.status
+    finally:
+        conn.close()
+    try:
+        return status, json.loads(raw.decode("utf-8")) if raw else None
+    except ValueError:
+        return status, None
+
+
+def describe_error(status: int, data: Any) -> str:
+    code = data.get("code") if isinstance(data, dict) else None
+    text = data.get("msg") if isinstance(data, dict) else None
+    return " ".join(str(part) for part in (f"HTTP {status}", code, text) if part)
+
+
+def local_address(host: str, port: int) -> str:
+    """The address of this computer on the network that leads to the console."""
+
+    family, _, _, _, address = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)[0]
+    probe = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        probe.connect(address)  # UDP: sends nothing, only picks the route
+        return str(probe.getsockname()[0])
+    finally:
+        probe.close()
+
+
+def webhook_url(ip: str, port: int) -> str:
+    host = f"[{ip}]" if ":" in ip else ip
+    return f"http://{host}:{port}/watch-calls"
+
+
+class WebhookReceiver:
+    """A small HTTP server that queues every webhook the console sends."""
+
+    def __init__(self, port: int, bind: str = "") -> None:
+        self.events: "queue.Queue[Tuple[float, Dict[str, str], bytes]]" = queue.Queue()
+        events = self.events
+
+        class Handler(BaseHTTPRequestHandler):
+            server_version = f"watch-calls/{VERSION}"
+
+            def _reply(self, status: int, text: str) -> None:
+                data = text.encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self) -> None:  # noqa: N802 (http.server naming)
+                received = time.time()
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = -1
+                if not 0 <= length <= MAX_WEBHOOK_BODY:
+                    self._reply(413, '{"code":"TOO_LARGE"}')
+                    return
+                body = self.rfile.read(length)
+                headers = {"signature": self.headers.get("Signature") or ""}
+                events.put((received, headers, body))
+                self._reply(200, '{"code":"SUCCESS"}')
+
+            def do_GET(self) -> None:  # noqa: N802
+                self._reply(200, '{"code":"SUCCESS","msg":"watch-calls"}')
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                pass
+
+        self.server = ThreadingHTTPServer((bind, port), Handler)
+        self.server.daemon_threads = True
+        self.port = int(self.server.server_address[1])
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Webhook:
+    """Registers and removes the temporary webhook endpoint on the console."""
+
+    def __init__(self, host: str, port: int, token: str, expected: Optional[str]) -> None:
+        self.host, self.port, self.token, self.expected = host, port, token, expected
+        self.id = ""
+
+    def _call(self, method: str, path: str, body: Any = None) -> Tuple[int, Any]:
+        return api_request(self.host, self.port, self.token, self.expected, method, path, body)
+
+    def _remove_stale(self) -> None:
+        """Remove endpoints left by an earlier run that could not clean up."""
+
+        try:
+            status, data = self._call("GET", WEBHOOK_PATH)
+        except (OSError, ssl.SSLError, http.client.HTTPException):
+            return
+        endpoints = data.get("data") if isinstance(data, dict) else None
+        if status != 200 or not isinstance(endpoints, list):
+            return
+        for endpoint in endpoints:
+            if isinstance(endpoint, dict) and endpoint.get("name") == WEBHOOK_NAME and endpoint.get("id"):
+                try:
+                    self._call("DELETE", f"{WEBHOOK_PATH}/{endpoint['id']}")
+                except (OSError, ssl.SSLError, http.client.HTTPException):
+                    pass
+
+    def register(self, url: str) -> Tuple[str, str]:
+        """``("ok", "")``, ``("denied", "")`` or ``("failed", reason)``."""
+
+        self._remove_stale()
+        try:
+            status, data = self._call("POST", WEBHOOK_PATH, {
+                "name": WEBHOOK_NAME, "endpoint": url, "events": WEBHOOK_EVENTS})
+        except (OSError, ssl.SSLError, http.client.HTTPException) as err:
+            return "failed", str(err)
+        if status in (401, 403):
+            return "denied", ""
+        info = data.get("data") if isinstance(data, dict) else None
+        if status == 200 and isinstance(data, dict) and data.get("code") == "SUCCESS" and isinstance(
+                info, dict) and info.get("id"):
+            self.id = str(info["id"])
+            return "ok", ""
+        if isinstance(data, dict) and str(data.get("code") or "").endswith(("UNAUTHORIZED", "FORBIDDEN")):
+            return "denied", ""
+        return "failed", describe_error(status, data)
+
+    def unregister(self) -> Tuple[bool, str]:
+        if not self.id:
+            return True, ""
+        try:
+            status, data = self._call("DELETE", f"{WEBHOOK_PATH}/{self.id}")
+        except (OSError, ssl.SSLError, http.client.HTTPException) as err:
+            return False, str(err)
+        if status == 200 and (not isinstance(data, dict) or data.get("code") in (None, "SUCCESS")):
+            self.id = ""
+            return True, ""
+        return False, describe_error(status, data)
+
+
 class EntryLookup:
     """Finds the pressed directory entry of a call in the Access system log."""
 
@@ -432,28 +685,13 @@ class EntryLookup:
         self.used: Set[str] = set()
 
     def _search(self, since: int, until: int) -> Any:
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        conn = http.client.HTTPSConnection(self.host, self.port, context=context, timeout=10)
-        try:
-            conn.connect()
-            if self.expected:
-                der = conn.sock.getpeercert(binary_form=True) or b""  # type: ignore[union-attr]
-                if hashlib.sha256(der).hexdigest() != self.expected:
-                    raise ssl.SSLError("certificate fingerprint mismatch")
-            body = json.dumps({"topic": "all", "since": since, "until": until})
-            conn.request("POST", f"{LOGS_PATH}?page_num=1&page_size=50", body=body, headers={
-                "Authorization": f"Bearer {self.token}", "Accept": "application/json",
-                "Content-Type": "application/json", "User-Agent": f"watch-calls/{VERSION}"})
-            response = conn.getresponse()
-            payload = response.read(4 * 1024 * 1024)
-            status = response.status
-        finally:
-            conn.close()
+        status, data = api_request(self.host, self.port, self.token, self.expected, "POST",
+                                   f"{LOGS_PATH}?page_num=1&page_size=50",
+                                   {"topic": "all", "since": since, "until": until})
         if status in (401, 403):
             raise PermissionError(status)
-        data = json.loads(payload.decode("utf-8")) if payload else {}
+        if data is None:
+            raise ValueError("invalid JSON from the console")
         data = data.get("data") if isinstance(data, dict) else None
         return data.get("hits") if isinstance(data, dict) else data
 
@@ -469,7 +707,7 @@ class EntryLookup:
             except PermissionError:
                 self.denied = True
                 return None, 0.0
-            except (OSError, ssl.SSLError, ValueError):
+            except (OSError, ssl.SSLError, ValueError, http.client.HTTPException):
                 hits = []
             fresh = [e for e in parse_entries(hits)
                      if e[0] not in self.used and e[1] >= (since - 15) * 1000]
@@ -495,6 +733,10 @@ class Recorder:
         self.lookup = lookup
         self.denied = denied or (lambda: False)
         self._denied_shown = False
+        # Webhook test: None = not requested, otherwise "ok", "denied" or "failed".
+        self.webhook_state: Optional[str] = None
+        self.webhooks: List[Dict[str, Any]] = []
+        self._pending: List[Dict[str, Any]] = []  # doorbell webhooks waiting for a notification
 
     def _print(self, text: str) -> None:
         print(text, file=self.out, flush=True)
@@ -515,18 +757,24 @@ class Recorder:
         stamp = time.strftime("%H:%M:%S")
         if event == "access.remote_view":
             room_id = str(data.get("room_id") or "(missing)")
-            call = {
+            call: Dict[str, Any] = {
                 "room_id": room_id,
                 "request_id": str(data.get("request_id") or ""),
                 "device": str(data.get("device_name") or data.get("device_id") or "?"),
                 "door": str(data.get("door_name") or "?"),
                 "guards": len(data.get("door_guard_ids") or []),
+                "at": time.time(),
             }
             self.calls.append(call)
             self._print(
                 f"[{stamp}] CALL  room_id={room_id}  device={call['device']}  "
                 f"door={call['door']}  receivers={call['guards']}"
             )
+            waiting = [w for w in self._pending if abs(w["at"] - call["at"]) <= MATCH_WINDOW]
+            if waiting:
+                hook = min(waiting, key=lambda w: abs(w["at"] - call["at"]))
+                self._pending.remove(hook)
+                self._match(call, hook)
             if self.lookup is not None:
                 created = data.get("create_time")
                 since = float(created) if isinstance(created, (int, float)) and not isinstance(
@@ -541,12 +789,103 @@ class Recorder:
                         self._denied_shown = True
                 else:
                     self._print(self.msg["entry_missing"])
+            if call.get("hook") is not None:
+                self._check_entry(call.get("entry", ""), call["hook"], call)
         elif event == "access.remote_view.change":
             code = data.get("reason_code")
             reason = REASONS.get(code, "unknown") if isinstance(code, int) else "unknown"
             request = str(data.get("remote_call_request_id") or "")
             room = next((c["room_id"] for c in self.calls if c["request_id"] == request), "?")
             self._print(f"[{stamp}] END   room_id={room}  reason={reason} ({code})")
+
+    def _match(self, call: Dict[str, Any], hook: Dict[str, Any]) -> None:
+        call["hook"] = hook
+        call["webhook_delay"] = hook["at"] - call["at"]
+        hook["call"] = call
+        self._print(self.msg["wh_match"].format(secs=call["webhook_delay"]))
+
+    def _check_entry(self, name: str, hook: Dict[str, Any], owner: Dict[str, Any]) -> None:
+        if name and hook.get("payload") is not None and name in json.dumps(
+                hook["payload"], ensure_ascii=False):
+            owner["entry_in_webhook"] = True
+            self._print(self.msg["wh_entry_in_payload"])
+
+    def handle_webhook(self, received: float, headers: Dict[str, str], body: bytes) -> None:
+        """One webhook from the console (``received``: arrival time, epoch seconds)."""
+
+        try:
+            payload: Any = json.loads(body.decode("utf-8"))
+        except ValueError:
+            payload = None
+        event = "?"
+        if isinstance(payload, dict):
+            event = str(payload.get("event") or payload.get("type") or payload.get("event_type") or "?")
+        hook: Dict[str, Any] = {"at": received, "event": event, "payload": payload,
+                                "signed": bool(headers.get("signature"))}
+        self.webhooks.append(hook)
+        stamp = time.strftime("%H:%M:%S", time.localtime(received))
+        self._print(f"[{stamp}] WEBHOOK {event}")
+        if self.raw or event in DOORBELL_EVENTS or event == "?":
+            shown = json.dumps(redact(payload), ensure_ascii=False) if payload is not None else repr(
+                body[:300])
+            self._print("        payload: " + (shown if len(shown) <= 2000 else shown[:2000] + " ..."))
+        if event not in DOORBELL_EVENTS:
+            return
+        free = [c for c in self.calls if c.get("hook") is None and abs(c["at"] - received) <= MATCH_WINDOW]
+        if free:
+            call = min(free, key=lambda c: abs(c["at"] - received))
+            self._match(call, hook)
+            self._check_entry(call.get("entry", ""), hook, call)
+        else:
+            self._pending.append(hook)
+
+    def poll(self, now: Optional[float] = None) -> None:
+        """Doorbell webhooks still without a notification after the grace time are
+        calls that sent no notification: look up their entry in the system log."""
+
+        now = time.time() if now is None else now
+        for hook in [w for w in self._pending if now - w["at"] >= WEBHOOK_GRACE]:
+            self._pending.remove(hook)
+            hook["alone"] = True
+            self._print(self.msg["wh_alone"])
+            if self.lookup is None:
+                continue
+            name, secs = self.lookup(hook["at"])
+            hook["entry"] = name or ""
+            if name:
+                self._print(self.msg["entry"].format(name=name, secs=secs))
+                self._check_entry(name, hook, hook)
+            elif self.denied():
+                if not self._denied_shown:
+                    self._print("        " + self.msg["denied"])
+                    self._denied_shown = True
+            else:
+                self._print(self.msg["entry_missing"])
+
+    def _webhook_lines(self) -> List[str]:
+        msg = self.msg
+        bell = [w for w in self.webhooks if w["event"] in DOORBELL_EVENTS]
+        alone = [w for w in self.webhooks if w.get("alone")]
+        matched = [c for c in self.calls if "webhook_delay" in c]
+        lines = ["", msg["wh_summary"], msg["wh_counts"].format(total=len(self.webhooks), bell=len(bell))]
+        delays = [c["webhook_delay"] for c in matched]
+        delay = msg["wh_delay"].format(lo=min(delays), hi=max(delays)) if delays else ""
+        lines.append(msg["wh_calls"].format(n=len(matched), calls=len(self.calls), delay=delay))
+        lines.append(msg["wh_alone_count"].format(n=len(alone)))
+        if bell:
+            found = any(c.get("entry_in_webhook") for c in self.calls) or any(
+                w.get("entry_in_webhook") for w in self.webhooks)
+            lines.append(msg["wh_entry_yes"] if found else msg["wh_entry_no"])
+        if alone:
+            verdict = msg["wh_viewer"]
+        elif matched:
+            verdict = msg["wh_ok"]
+        elif self.calls or self.webhooks:
+            verdict = msg["wh_none"] if not bell else msg["wh_ok"]
+        else:
+            verdict = msg["none"]
+        lines.append(msg["wh_result"].format(verdict=verdict))
+        return lines
 
     def summary(self) -> str:
         rooms: Dict[str, List[Dict[str, Any]]] = {}
@@ -559,7 +898,8 @@ class Recorder:
             lines.append(msg["room"].format(room=room_id, n=len(calls), device=first["device"],
                                             door=first["door"], guards=first["guards"]))
         names: Dict[str, int] = {}
-        for call in self.calls:
+        alone = [w for w in self.webhooks if w.get("alone")]
+        for call in self.calls + alone:
             if call.get("entry"):
                 names[call["entry"]] = names.get(call["entry"], 0) + 1
         if names:
@@ -567,17 +907,21 @@ class Recorder:
                 names=", ".join(f'"{name}" x{n}' for name, n in names.items())))
         if len(self.calls) >= 2 and len(rooms) == len(self.calls):
             lines.append(msg["room_note"])
-        if not self.calls:
+        total = len(self.calls) + len(alone)
+        if not total:
             verdict = msg["none"]
         elif self.denied():
             verdict = msg["denied"]
         elif self.lookup is not None and not names:
             verdict = msg["no_entry"]
-        elif len(self.calls) == 1:
+        elif total == 1:
             verdict = msg["one"]
         else:
             verdict = msg["ok"]
-        lines += [msg["result"].format(verdict=verdict), msg["share"]]
+        lines.append(msg["result"].format(verdict=verdict))
+        if self.webhook_state == "ok":
+            lines += self._webhook_lines()
+        lines.append(msg["share"])
         return "\n".join(lines)
 
 
@@ -597,6 +941,14 @@ def run(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--lang", choices=sorted(MESSAGES),
                         help="language of the messages / lingua dei messaggi "
                              "(default: from the computer / dal computer)")
+    parser.add_argument("--webhook", nargs="?", type=int, const=DEFAULT_WEBHOOK_PORT,
+                        metavar="PORT",
+                        help="also test the Access webhooks: listen on PORT (default "
+                             f"{DEFAULT_WEBHOOK_PORT}) and register a temporary webhook on the "
+                             "console, removed at the end (token: view:webhook, edit:webhook)")
+    parser.add_argument("--webhook-url",
+                        help="address the console sends webhooks to (default: "
+                             "http://THIS_COMPUTER:PORT/watch-calls)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     args = parser.parse_args(argv)
     msg = MESSAGES[args.lang or detect_language()]
@@ -608,6 +960,10 @@ def run(argv: Optional[List[str]] = None) -> int:
         parser.error(str(err))
     if args.duration < 0:
         parser.error("--duration must be positive")
+    if args.webhook is not None and not 0 <= args.webhook < 65536:
+        parser.error("--webhook: invalid port")
+    if args.webhook_url and args.webhook is None:
+        args.webhook = DEFAULT_WEBHOOK_PORT
 
     token = os.environ.get("UNIFI_ACCESS_TOKEN", "").strip()
     if not token:
@@ -646,12 +1002,18 @@ def run(argv: Optional[List[str]] = None) -> int:
     lookup = EntryLookup(host, port, token, expected)
     recorder = Recorder(raw=args.raw, lang=args.lang or detect_language(),
                         lookup=lookup.find, denied=lambda: lookup.denied)
+    receiver: Optional[WebhookReceiver] = None
+    webhook: Optional[Webhook] = None
+    if args.webhook is not None:
+        receiver, webhook = start_webhook(args, host, port, token, expected, msg, recorder)
     conn.sock.settimeout(1.0)
     deadline = time.monotonic() + args.duration if args.duration else None
     last_ping = time.monotonic()
     status = 0
     try:
         while deadline is None or time.monotonic() < deadline:
+            if receiver is not None:
+                drain_webhooks(receiver, recorder)
             if time.monotonic() - last_ping >= PING_INTERVAL:
                 conn.send_frame(OP_PING, b"watch-calls")
                 last_ping = time.monotonic()
@@ -671,8 +1033,63 @@ def run(argv: Optional[List[str]] = None) -> int:
         status = 1
     finally:
         conn.close()
+        if receiver is not None:
+            try:
+                drain_webhooks(receiver, recorder, final=True)
+            except KeyboardInterrupt:
+                pass
+            stop_webhook(receiver, webhook, msg)
     print(recorder.summary(), flush=True)
     return status
+
+
+def start_webhook(args: argparse.Namespace, host: str, port: int, token: str,
+                  expected: Optional[str], msg: Dict[str, str],
+                  recorder: Recorder) -> Tuple[Optional[WebhookReceiver], Optional[Webhook]]:
+    """Listen for webhooks and register the temporary endpoint on the console."""
+
+    try:
+        receiver = WebhookReceiver(args.webhook)
+    except OSError as err:
+        print(msg["wh_port"].format(port=args.webhook, err=err), file=sys.stderr)
+        return None, None
+    try:
+        url = args.webhook_url or webhook_url(local_address(host, port), receiver.port)
+    except OSError as err:
+        receiver.stop()
+        print(msg["wh_failed"].format(err=err), file=sys.stderr)
+        return None, None
+    receiver.start()
+    print(msg["wh_listening"].format(port=receiver.port, url=url), flush=True)
+    webhook = Webhook(host, port, token, expected)
+    state, reason = webhook.register(url)
+    recorder.webhook_state = state
+    if state == "ok":
+        print(msg["wh_registered"], flush=True)
+        return receiver, webhook
+    receiver.stop()
+    print(msg["wh_denied"] if state == "denied" else msg["wh_failed"].format(err=reason),
+          file=sys.stderr)
+    return None, None
+
+
+def drain_webhooks(receiver: WebhookReceiver, recorder: Recorder, final: bool = False) -> None:
+    while True:
+        try:
+            received, headers, body = receiver.events.get_nowait()
+        except queue.Empty:
+            break
+        recorder.handle_webhook(received, headers, body)
+    # at the end, waiting webhooks no longer wait for a notification
+    recorder.poll(time.time() + WEBHOOK_GRACE if final else None)
+
+
+def stop_webhook(receiver: WebhookReceiver, webhook: Optional[Webhook], msg: Dict[str, str]) -> None:
+    if webhook is not None:
+        removed, reason = webhook.unregister()
+        print(msg["wh_removed"] if removed else msg["wh_not_removed"].format(err=reason),
+              file=sys.stdout if removed else sys.stderr, flush=True)
+    receiver.stop()
 
 
 if __name__ == "__main__":

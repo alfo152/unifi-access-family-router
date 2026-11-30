@@ -11,6 +11,7 @@ import os
 import re
 import signal
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -24,6 +25,7 @@ _spec.loader.exec_module(watch_calls)
 
 TOKEN = "token-view-device"
 WS_ONLY = "token-notifications-only"
+WEBHOOK_TOKEN = "token-with-webhooks"
 ROOM_A = "WR-e4388386be1d-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 ROOM_B = "WR-e4388386be1d-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 
@@ -164,6 +166,95 @@ class PureFunctionTests(unittest.TestCase):
         self.assertEqual(len(rec.calls), 1)  # the malformed call is still counted
         self.assertEqual(rec.calls[0]["room_id"], "(missing)")
 
+    def webhook_body(self, event: str = "access.doorbell.incoming", **data: object) -> bytes:
+        return json.dumps({"event": event, "event_object_id": "o1", "data": data}).encode()
+
+    def test_webhook_url(self) -> None:
+        self.assertEqual(watch_calls.webhook_url("192.168.1.5", 8765),
+                         "http://192.168.1.5:8765/watch-calls")
+        self.assertEqual(watch_calls.webhook_url("fd00::5", 8765), "http://[fd00::5]:8765/watch-calls")
+
+    def test_no_webhook_section_without_the_option(self) -> None:
+        rec = self.recorder(["Rossi", "Bianchi"])
+        rec.handle(ring_message("WR-x-1", "r1"))
+        rec.handle(ring_message("WR-x-2", "r2"))
+        self.assertNotIn("Webhook", rec.summary())
+
+    def test_webhook_after_the_notification(self) -> None:
+        rec = self.recorder(["Rossi", "Rossi"])
+        rec.webhook_state = "ok"
+        rec.handle(ring_message("WR-x-1", "r1"))
+        rec.handle_webhook(rec.calls[0]["at"] + 0.5, {"signature": "t=1,v1=ab"},
+                           self.webhook_body(door_name="Portone", secret="hidden"))
+        rec.handle(ring_message("WR-x-2", "r2"))
+        out = rec.out.getvalue()
+        self.assertIn("WEBHOOK access.doorbell.incoming", out)
+        self.assertIn('"secret": "<redacted>"', out)
+        self.assertNotIn("hidden", out)
+        self.assertIn("doorbell webhook +0.5 s from the notification", out)
+        summary = rec.summary()
+        self.assertIn("Webhooks received: 1 (doorbell: 1)", summary)
+        self.assertIn("Notified calls with a doorbell webhook: 1 of 2 "
+                      "(from +0.5 to +0.5 s after the notification)", summary)
+        self.assertIn("does not contain the entry name", summary)
+        self.assertIn("Webhook result: Webhooks arrive for notified calls", summary)
+        self.assertIn("Result: OK", summary)
+
+    def test_webhook_before_the_notification(self) -> None:
+        rec = self.recorder(["Rossi"])
+        rec.webhook_state = "ok"
+        rec.handle_webhook(time.time() - 1.0, {}, self.webhook_body(name="Rossi"))
+        rec.handle(ring_message("WR-x-1", "r1"))
+        out = rec.out.getvalue()
+        self.assertRegex(out, r"doorbell webhook -1\.\d s from the notification")
+        self.assertIn("the webhook payload contains the entry name", out)
+        rec.poll(time.time() + 60)  # already matched: not a call without notification
+        self.assertNotIn("without a notification (an entry", rec.out.getvalue())
+        self.assertIn("contains the entry name", rec.summary())
+
+    def test_webhook_without_a_notification(self) -> None:
+        rec = self.recorder(["Bianchi"])
+        rec.webhook_state = "ok"
+        start = time.time()
+        rec.handle_webhook(start, {}, self.webhook_body(directory={"name": "Bianchi"}))
+        rec.poll(start + 1)
+        self.assertNotIn("without a notification", rec.out.getvalue())
+        rec.poll(start + watch_calls.WEBHOOK_GRACE)
+        out = rec.out.getvalue()
+        self.assertIn("doorbell webhook without a notification", out)
+        self.assertIn('entry="Bianchi"', out)
+        self.assertIn("the webhook payload contains the entry name", out)
+        summary = rec.summary()
+        self.assertIn('Entries seen: "Bianchi" x1', summary)
+        self.assertIn("Only one call seen", summary)
+        self.assertIn("Doorbell webhooks without a notification: 1", summary)
+        self.assertIn("Webhook result: Webhooks arrive also for calls without a notification", summary)
+
+    def test_webhook_noise_and_other_events(self) -> None:
+        rec = self.recorder(["Rossi"])
+        rec.webhook_state = "ok"
+        rec.handle(ring_message("WR-x-1", "r1"))
+        rec.handle_webhook(time.time(), {}, b"not json")
+        rec.handle_webhook(time.time(), {}, self.webhook_body("access.door.unlock", door="Portone"))
+        out = rec.out.getvalue()
+        self.assertIn("WEBHOOK ?", out)
+        self.assertIn("payload: b'not json'", out)
+        self.assertIn("WEBHOOK access.door.unlock", out)
+        self.assertNotIn("Portone", out.split("WEBHOOK access.door.unlock")[1])  # shown with --raw only
+        summary = rec.summary()
+        self.assertIn("Webhooks received: 2 (doorbell: 0)", summary)
+        self.assertIn("No webhook arrived", summary)
+
+    def test_webhook_italian(self) -> None:
+        rec = self.recorder(["Rossi"], lang="it")
+        rec.webhook_state = "ok"
+        rec.handle(ring_message("WR-x-1", "r1"))
+        rec.handle_webhook(rec.calls[0]["at"] + 0.2, {}, self.webhook_body())
+        self.assertIn("webhook del campanello a +0.2 s dall'avviso", rec.out.getvalue())
+        summary = rec.summary()
+        self.assertIn("--- Webhook ---", summary)
+        self.assertIn("Risultato dei webhook: I webhook arrivano per le chiamate con avviso", summary)
+
     def test_raw_mode_hides_tokens(self) -> None:
         rec = watch_calls.Recorder(raw=True, out=io.StringIO())
         rec.handle(ring_message(ROOM_A, "r1"))
@@ -179,7 +270,12 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
 
         self.cert = SelfSignedCert()
         self.server = NodeAccessServer(
-            self.cert, {TOKEN: ["view:device", "view:system_log"], WS_ONLY: ["view:device"]}
+            self.cert,
+            {
+                TOKEN: ["view:device", "view:system_log"],
+                WS_ONLY: ["view:device"],
+                WEBHOOK_TOKEN: ["view:device", "view:system_log", "view:webhook", "edit:webhook"],
+            },
         )
         await self.server.start()
 
@@ -235,6 +331,57 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
     def log_search(event: dict[str, object]) -> bool:
         return event["event"] == "http" and str(event.get("path", "")).startswith(
             "/api/v1/developer/system/logs")
+
+    @staticmethod
+    def webhook_post(event: dict[str, object]) -> bool:
+        return event["event"] == "http" and event["method"] == "POST" and event["path"] == \
+            watch_calls.WEBHOOK_PATH
+
+    async def test_webhook_session(self) -> None:
+        proc = await self.spawn("--duration", "10", "--webhook", "0", token=WEBHOOK_TOKEN)
+        posted = await self.server.wait_event(self.webhook_post, timeout=10)
+        body = posted["body"]
+        assert isinstance(body, dict)
+        self.assertEqual(body["name"], "watch-calls test")
+        self.assertIn("access.doorbell.incoming", body["events"])
+        self.assertTrue(str(body["endpoint"]).startswith("http://127.0.0.1:"))
+        await asyncio.sleep(0.5)
+        # a notified call with its webhook
+        await self.server.log_call("Famiglia Rossi")
+        mark = len(self.server.events)
+        await self.server.broadcast(ring_message(ROOM_A, "r1"))
+        await self.server.fire_webhook("access.doorbell.incoming", {"door_name": "Portone"})
+        sent = await self.server.wait_event(lambda e: e["event"] == "webhook_sent", start=mark, timeout=10)
+        self.assertEqual(sent["status"], 200)
+        await asyncio.sleep(1.5)
+        # an entry that rings only Intercom Viewers: no notification, only the webhook
+        await self.server.log_call("Famiglia Bianchi")
+        mark = len(self.server.events)
+        await self.server.fire_webhook("access.doorbell.incoming", {"directory_name": "Famiglia Bianchi"})
+        await self.server.wait_event(lambda e: e["event"] == "webhook_sent", start=mark, timeout=10)
+        code, out, err = await self.finish(proc)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Temporary webhook registered on the console", out)
+        self.assertEqual(out.count("WEBHOOK access.doorbell.incoming"), 2)
+        self.assertIn("doorbell webhook +", out)
+        self.assertIn('entry="Famiglia Rossi"', out)
+        self.assertIn("doorbell webhook without a notification", out)
+        self.assertIn('entry="Famiglia Bianchi"', out)
+        self.assertIn("the webhook payload contains the entry name", out)
+        self.assertIn("Notified calls with a doorbell webhook: 1 of 1", out)
+        self.assertIn("Webhook result: Webhooks arrive also for calls without a notification", out)
+        self.assertIn("Temporary webhook removed from the console", out)
+        self.assertNotIn(WEBHOOK_TOKEN, out + err)
+        await self.server.wait_event(
+            lambda e: e["event"] == "http" and e["method"] == "DELETE"
+            and e["path"] == watch_calls.WEBHOOK_PATH + "/hook-1")
+
+    async def test_webhook_without_permission(self) -> None:
+        proc = await self.spawn("--duration", "2", "--webhook", "0")
+        code, out, err = await self.finish(proc)
+        self.assertEqual(code, 0, err)
+        self.assertIn("view:webhook and edit:webhook", err)
+        self.assertNotIn("--- Webhooks ---", out)
 
     async def test_ctrl_c_prints_summary(self) -> None:
         proc = await self.spawn()

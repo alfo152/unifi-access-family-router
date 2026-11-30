@@ -91,6 +91,13 @@ computer che raggiunge la console. Legge soltanto.
 3. Incolla il token quando lo chiede, premi due volte la voce A e una volta
    la voce B sul citofono, premi **Ctrl+C** e condividi il riepilogo (non
    contiene il token).
+4. Facoltativo, **prova dei webhook**: aggiungi al token **view:webhook** ed
+   **edit:webhook** e avvia `python3 watch_calls.py IP_DELLA_CONSOLE --webhook`.
+   Lo script registra un webhook di prova sulla console e lo toglie alla
+   fine. Premi una voce normale e una voce che fa squillare solo gli
+   Intercom Viewer: il riepilogo dice se i webhook arrivano per tutte e due.
+   La console deve raggiungere il tuo computer sulla porta 8765 (consentila
+   nel firewall, oppure scegli un'altra porta con `--webhook PORTA`).
 
 ---
 

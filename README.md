@@ -85,6 +85,13 @@ computer that reaches the console. It only reads.
 3. Paste the token when asked, press entry A twice and entry B once on the
    intercom, press **Ctrl+C** and share the summary it prints (no token
    inside).
+4. Optional, **webhook test**: add **view:webhook** and **edit:webhook** to
+   the token and run `python3 watch_calls.py CONSOLE_IP --webhook`. The
+   script registers a temporary webhook on the console and removes it at
+   the end. Press a normal entry and an entry that rings only Intercom
+   Viewers: the summary shows whether webhooks arrive for both. The console
+   must reach your computer on port 8765 (allow it in the firewall, or pick
+   another port with `--webhook PORT`).
 
 ---
 
