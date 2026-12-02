@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.2 - 2026-12-02
+
+### English
+
+- **Fix: two calls a moment apart could swap families.** A stress test (one
+  G3, 3 families, 120 random calls, Viewer-only calls, quick second presses,
+  WebSocket and MQTT drops) showed that a call could take the system log
+  entry of the call just before it (or of a Viewer-only call) when its own
+  entry was not in the log yet: 14 calls out of 120 rang the wrong family,
+  4 did not ring. Now a call takes only an entry published within about a
+  second of its own start time, and leaves an entry that fits another call
+  still waiting for its entry. Same test after the fix: 120 out of 120
+  right.
+- The log line of a found entry now says when the entry was pressed,
+  relative to the call (`pressed at -0.3 s from the call time`). If an entry
+  is found only further away (last read), a warning asks to report it, so
+  the time window can be adjusted.
+
+### Italiano
+
+- **Correzione: due chiamate ravvicinate potevano scambiarsi le famiglie.**
+  Un test sotto stress (un G3, 3 famiglie, 120 chiamate a caso, chiamate
+  solo ai Viewer, seconde pressioni veloci, cadute di WebSocket e MQTT) ha
+  mostrato che una chiamata poteva prendere la voce del registro di sistema
+  della chiamata appena precedente (o di una chiamata solo ai Viewer) quando
+  la propria non era ancora nel registro: 14 chiamate su 120 hanno fatto
+  squillare la famiglia sbagliata, 4 non hanno squillato. Ora una chiamata
+  prende solo una voce pubblicata entro circa un secondo dal proprio inizio,
+  e lascia una voce che corrisponde meglio a un'altra chiamata ancora in
+  attesa. Stesso test dopo la correzione: 120 su 120 giuste.
+- La riga di log di una voce trovata ora dice quando è stata premuta
+  rispetto alla chiamata (`pressed at -0.3 s from the call time`). Se una
+  voce si trova solo più lontana nel tempo (ultima lettura), un avviso
+  chiede di segnalarlo, così si può regolare la finestra.
+
 ## 0.4.1 - 2026-11-30
 
 ### English

@@ -165,6 +165,30 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.resolver(log).resolve(ring("r9"))
         self.assertEqual(entry.name if entry else None, "Studio")
 
+    async def test_close_calls_keep_their_own_entries(self) -> None:
+        """Two calls 1.5 s apart: the second must not take the first one's entry
+        while the first is still waiting for the log (seen in the stress test)."""
+
+        log = FakeLog()
+        log.hits = [hit("Famiglia A", NOW + 0.2, log_id="a")]
+        resolver = DirectoryResolver(log, waits=(0.1,) * 4, clock=lambda: NOW + 1.7,
+                                     sleep=no_sleep)
+        resolver._waiting["r1"] = NOW + 0.5  # ring r1 (create_time NOW) still looking
+        with self.assertLogs("family_router.directory", level="WARNING"):
+            self.assertIsNone(await resolver.resolve(ring("r2", create_time=NOW + 1.7)))
+        log.hits.append(hit("Famiglia B", NOW + 1.6, log_id="b"))
+        entry = await resolver.resolve(ring("r2", create_time=NOW + 1.7))
+        self.assertEqual(entry.name if entry else None, "Famiglia B")
+
+    async def test_entry_outside_the_tight_window_only_on_the_last_read(self) -> None:
+        log = FakeLog()
+        log.hits = [hit("Famiglia Rossi", NOW - 3)]
+        with self.assertLogs("family_router.directory", level="WARNING") as logs:
+            entry = await self.resolver(log).resolve(ring())
+        self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
+        self.assertEqual(log.calls, 5)  # not taken before the last read
+        self.assertIn("please report", logs.output[0])
+
     async def test_old_entries_are_ignored(self) -> None:
         log = FakeLog()
         log.hits = [hit("Famiglia Rossi", NOW - 120)]

@@ -41,6 +41,13 @@ CALL_EVENT = "access.remotecall.request"
 #: 10, 12.5 and 15.5 s after the ring
 DEFAULT_WAITS: tuple[float, ...] = (1.0, 1.0, 1.0, 1.5, 1.5, 2.0, 2.0, 2.5, 3.0)
 
+#: The notification's ``create_time`` is the whole second (console clock) in
+#: which the call started; the log entry's ``published`` time is the press, on
+#: the same clock, a fraction of a second earlier. A call's own entry is then
+#: published in about [create_time - 1, create_time + 1).
+PRESS_BEFORE = 1.0
+PRESS_AFTER = 1.2
+
 
 def normalize_name(name: str) -> str:
     """Compare names ignoring case and repeated spaces."""
@@ -160,6 +167,7 @@ class DirectoryResolver:
         self._sleep = sleep
         self._used: deque[str] = deque(maxlen=500)
         self._used_set: set[str] = set()
+        self._waiting: dict[str, float] = {}
         self.permission_error = False
 
     def mark_used(self, log_id: str) -> None:
@@ -176,15 +184,26 @@ class DirectoryResolver:
         return log_id in self._used_set
 
     def _pick(
-        self, entries: list[CallEntry], ring: RingEvent, anchor: float, margin: float
+        self, entries: list[CallEntry], ring: RingEvent, lower: float, upper: float, target: float
     ) -> CallEntry | None:
-        lower = (anchor - margin) * 1000
-        upper = (anchor + margin) * 1000
+        lo, hi = lower * 1000, upper * 1000
         fresh = [
             e
             for e in entries
-            if e.log_id not in self._used_set and lower <= e.published_ms <= upper
+            if e.log_id not in self._used_set and lo <= e.published_ms <= hi
         ]
+        # An entry that fits another ring still looking for its own entry
+        # better belongs to that ring: leave it (two calls a moment apart).
+        others = [t for rid, t in self._waiting.items() if rid != ring.request_id]
+        if others:
+            fresh = [
+                e
+                for e in fresh
+                if all(
+                    abs(e.published_ms - target * 1000) <= abs(e.published_ms - t * 1000)
+                    for t in others
+                )
+            ]
         if not fresh:
             return None
         device = _norm_id(ring.device_id)
@@ -192,27 +211,37 @@ class DirectoryResolver:
             same_device = [e for e in fresh if device in e.device_ids]
             if same_device:
                 fresh = same_device
-        return min(fresh, key=lambda e: abs(e.published_ms - anchor * 1000))
+        return min(fresh, key=lambda e: abs(e.published_ms - target * 1000))
 
     async def resolve(self, ring: RingEvent) -> CallEntry | None:
         """Return the call entry of ``ring``, or ``None`` if it is not found."""
 
         if self.permission_error:
             return None
+        self._waiting[ring.request_id] = 0.0
+        try:
+            return await self._resolve(ring)
+        finally:
+            self._waiting.pop(ring.request_id, None)
+
+    async def _resolve(self, ring: RingEvent) -> CallEntry | None:
         started = self._clock()
         anchor = _epoch_seconds(ring.create_time)
-        # The log's published time is the press time, the notification's
-        # create_time follows it by a fraction of a second (same clock):
-        # a narrow window keeps two close calls apart.
-        margin = 5.0
         if anchor is None or abs(anchor - started) > 300:
-            anchor, margin = started, 20.0  # clocks may differ: wider window
+            # no usable create_time (or another clock): wide window around now
+            tight = wide = (started - 20.0, started + 20.0, started)
+        else:
+            tight = (anchor - PRESS_BEFORE, anchor + PRESS_AFTER, anchor + 0.5)
+            wide = (anchor - 5.0, anchor + 5.0, anchor)
+        call_time = started if wide == tight else anchor
+        assert call_time is not None
+        self._waiting[ring.request_id] = tight[2]
         attempts = len(self._waits) + 1
         for attempt in range(attempts):
             now = self._clock()
             try:
                 hits = await self._source.search_system_logs(
-                    int(min(anchor, now) - 30), int(max(anchor, now) + 30)
+                    int(min(tight[0], now) - 30), int(max(tight[1], now) + 30)
                 )
             except asyncio.CancelledError:
                 raise
@@ -228,16 +257,30 @@ class DirectoryResolver:
                     return None
                 _LOGGER.warning("Cannot read the Access system log: %s", exc)
             else:
-                entry = self._pick(parse_call_entries(hits), ring, anchor, margin)
+                entries = parse_call_entries(hits)
+                entry = self._pick(entries, ring, *tight)
+                if entry is None and attempt == attempts - 1 and wide != tight:
+                    # last read: accept an entry a little further away in time
+                    entry = self._pick(entries, ring, *wide)
+                    if entry is not None:
+                        _LOGGER.warning(
+                            "Ring %s: entry '%s' found only %.1f s away from the call "
+                            "time: please report this (with this log line) so the time "
+                            "window can be adjusted",
+                            ring.request_id,
+                            entry.name,
+                            entry.published_ms / 1000.0 - call_time,
+                        )
                 if entry is not None:
                     self.mark_used(entry.log_id)
                     _LOGGER.info(
                         "Ring %s: entry '%s' found in the system log after %.1f s "
-                        "(%d read(s))",
+                        "(%d read(s); pressed at %+.1f s from the call time)",
                         ring.request_id,
                         entry.name,
                         max(0.0, self._clock() - started),
                         attempt + 1,
+                        entry.published_ms / 1000.0 - call_time,
                     )
                     return entry
             if attempt < len(self._waits):

@@ -23,12 +23,14 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.4.1. **Tested on a real G3 Intercom** with the add-on
+> **Status:** 0.4.2. **Tested on a real G3 Intercom** with the add-on
 > ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)):
 > routing by **directory entry name** (read from the Access system log)
 > rang only the pressed entry's family, a normal call rang exactly once, and
 > a call to an entry that rings **only Intercom Viewers** (no notification)
-> was found in the system log and rang about 3 s after the press. See
+> was found in the system log and rang about 3 s after the press. A stress
+> test (120 random calls, 3 families) found that two calls a moment apart
+> could swap families: fixed in 0.4.2 (120 out of 120 right). See
 > [Known limitations](#known-limitations) and the
 > [test checklist](docs/testing-checklist.md).
 
@@ -54,7 +56,7 @@ What we still want to know:
 
 ### Router add-on
 
-Install the add-on (0.4.1 or later), give it a token with **view:device**
+Install the add-on (0.4.2 or later), give it a token with **view:device**
 and **view:system_log**, and set `family.name` to the name of one directory
 entry. With `learn_mode: true` (the default) the log shows every call:
 

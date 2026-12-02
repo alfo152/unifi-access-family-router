@@ -1,5 +1,5 @@
 name: UniFi Access Family Router
-version: "0.4.1"
+version: "0.4.2"
 slug: access_family_router
 description: >-
   Rings only the called family on a UniFi Access intercom (G3), with a button

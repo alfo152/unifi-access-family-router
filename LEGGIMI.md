@@ -25,14 +25,16 @@ Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.
 
-> **Stato:** 0.4.1. **Provato su un G3 Intercom vero** con l'add-on
+> **Stato:** 0.4.2. **Provato su un G3 Intercom vero** con l'add-on
 > ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)):
 > lo smistamento per **nome della voce della rubrica** (letto dal registro di
 > sistema di Access) ha fatto squillare solo la famiglia della voce premuta,
 > una chiamata normale ha squillato una volta sola, e una chiamata a una voce
 > che fa squillare **solo gli Intercom Viewer** (senza avviso) è stata
 > trovata nel registro di sistema e ha squillato circa 3 s dopo la
-> pressione. Leggi i [limiti da conoscere](#limiti-da-conoscere) e la
+> pressione. Un test sotto stress (120 chiamate a caso, 3 famiglie) ha
+> trovato che due chiamate ravvicinate potevano scambiarsi le famiglie:
+> corretto nella 0.4.2 (120 su 120 giuste). Leggi i [limiti da conoscere](#limiti-da-conoscere) e la
 > [lista di prova](docs/it/testing-checklist.md).
 
 [![Aggiungi il repository a Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
@@ -57,7 +59,7 @@ Cosa vogliamo ancora sapere:
 
 ### Add-on del router
 
-Installa l'add-on (0.4.1 o successivo), dagli un token con **view:device** e
+Installa l'add-on (0.4.2 o successivo), dagli un token con **view:device** e
 **view:system_log**, e metti in `family.name` il nome di una voce della
 rubrica. Con `learn_mode: true` (impostazione di partenza) il log mostra
 ogni chiamata:
