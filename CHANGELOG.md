@@ -17,6 +17,11 @@
   relative to the call (`pressed at -0.3 s from the call time`). If an entry
   is found only further away (last read), a warning asks to report it, so
   the time window can be adjusted.
+- After a console reboot or a network outage the router now retries the
+  notifications connection at least every 15 s (was up to 60 s). In the
+  full stress test (console reboot, LAN outage, Home Assistant and add-on
+  restarts, phones on slow mobile data) every call still rang its family:
+  calls during the gap are found in the system log, at most ~14 s late.
 
 ### Italiano
 
@@ -34,6 +39,12 @@
   rispetto alla chiamata (`pressed at -0.3 s from the call time`). Se una
   voce si trova solo più lontana nel tempo (ultima lettura), un avviso
   chiede di segnalarlo, così si può regolare la finestra.
+- Dopo un riavvio della console o un'interruzione di rete il router ora
+  riprova la connessione degli avvisi almeno ogni 15 s (prima fino a 60 s).
+  Nello stress test completo (riavvio della console, rete di casa giù,
+  riavvii di Home Assistant e dell'add-on, telefoni su dati mobili lenti)
+  ogni chiamata ha comunque squillato alla sua famiglia: le chiamate nel
+  frattempo vengono trovate nel registro di sistema, al massimo ~14 s dopo.
 
 ## 0.4.1 - 2026-11-30
 

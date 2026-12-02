@@ -60,7 +60,7 @@ class AccessClient:
         *,
         heartbeat_interval: float = 30.0,
         heartbeat_timeout: float = 10.0,
-        max_backoff: float = 60.0,
+        max_backoff: float = 15.0,  # a LAN console: retry often after a reboot
         request_timeout: float = 10.0,
     ) -> None:
         self._config = config
