@@ -1,5 +1,5 @@
 name: UniFi Access Family Router
-version: "0.4.3"
+version: "0.4.4"
 slug: access_family_router
 description: >-
   Rings only the called family on a UniFi Access intercom (G3), with a button
@@ -28,6 +28,7 @@ options:
     door_guard_ids: []
     device_ids: []
     ring_all: false
+    ring_when_unknown: false
   mqtt:
     host: ""
     port: 1883
@@ -69,6 +70,7 @@ schema:
     device_ids:
       - str
     ring_all: bool
+    ring_when_unknown: bool?
   mqtt:
     host: str?
     port: port

@@ -40,6 +40,7 @@ If the log says the entry was not found in the system log, check the
 | 3 | Answer and unlock from the UniFi app | HA *Call result* = `unlocked`, *Call active* off |
 | 4 | Let it ring without answering | *Call result* = `timeout` (or `expired` after `call_timeout_seconds`) |
 | 5 | Visitor cancels | *Call result* = `canceled` |
+| 6 | Call A with A's Viewer and a phone on the same entry, ringing together | The Viewer, the UniFi app, HA and Apple Home ring at about the same time; the router log shows a normal call (not *without a notification*) |
 
 ## Apple Home
 
@@ -57,6 +58,7 @@ If the log says the entry was not found in the system log, check the
 - [ ] A wrong `door_id` shows the lock as *jammed* and the router log
       explains the error.
 - [ ] Phone notification with *Apri* works from outside home (Companion app).
+- [ ] *Routing problem* stays *off* after the test calls.
 
 ## Resilience
 

@@ -101,6 +101,18 @@ class ConfigTests(unittest.TestCase):
         cfg = make_config(family={"match": {"ring_all": True}})
         self.assertTrue(cfg.family.match.ring_all)
 
+    def test_ring_when_unknown(self) -> None:
+        self.assertFalse(make_config().family.match.ring_when_unknown)
+        cfg = make_config(family={"name": "Rossi", "match": {"ring_when_unknown": True}})
+        self.assertTrue(cfg.family.match.ring_when_unknown)
+        # not a rule by itself: the family name is still the entry name
+        self.assertEqual(cfg.family.match.directory_names, ("Rossi",))
+        # add-on options: flat under 'family'
+        raw = raw_config(family={"name": "Rossi", "match": None, "ring_when_unknown": True})
+        self.assertTrue(parse_config(raw, env={}).family.match.ring_when_unknown)
+        with self.assertRaises(ConfigError):
+            make_config(family={"match": {"ring_when_unknown": "maybe"}})
+
     def test_lists_from_string_and_dedup(self) -> None:
         cfg = make_config(family={"match": {"room_ids": f"{ROOM_A}, {ROOM_A} WR-2"}})
         self.assertEqual(cfg.family.match.room_ids, (ROOM_A, "WR-2"))

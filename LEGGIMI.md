@@ -25,7 +25,7 @@ Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.
 
-> **Stato:** 0.4.3. **Provato su un G3 Intercom vero** con l'add-on
+> **Stato:** 0.4.4. **Provato su un G3 Intercom vero** con l'add-on
 > ([prova di un possessore di G3](https://github.com/imhotep/hass-unifi-access/issues/243)):
 > lo smistamento per **nome della voce della rubrica** (letto dal registro di
 > sistema di Access) ha fatto squillare solo la famiglia della voce premuta,
@@ -34,7 +34,10 @@ console UniFi nell'armadio delle scale.
 > trovata nel registro di sistema e ha squillato circa 3 s dopo la
 > pressione. Un test sotto stress (120 chiamate a caso, 3 famiglie) ha
 > trovato che due chiamate ravvicinate potevano scambiarsi le famiglie:
-> corretto nella 0.4.2 (120 su 120 giuste). Leggi i [limiti da conoscere](#limiti-da-conoscere) e la
+> corretto nella 0.4.2 (120 su 120 giuste). Il supporto Ubiquiti ha
+> confermato che il nome della voce nel registro di sistema non è un'API
+> ufficiale e può cambiare: dalla 0.4.4 un sensore **Routing problem** avvisa
+> se un aggiornamento di Access lo rompe. Leggi i [limiti da conoscere](#limiti-da-conoscere) e la
 > [lista di prova](docs/it/testing-checklist.md).
 
 [![Aggiungi il repository a Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Falfo152%2Funifi-access-family-router)
@@ -59,7 +62,7 @@ Cosa vogliamo ancora sapere:
 
 ### Add-on del router
 
-Installa l'add-on (0.4.3 o successivo), dagli un token con **view:device** e
+Installa l'add-on (0.4.4 o successivo), dagli un token con **view:device** e
 **view:system_log**, e metti in `family.name` il nome di una voce della
 rubrica. Con `learn_mode: true` (impostazione di partenza) il log mostra
 ogni chiamata:
@@ -156,10 +159,14 @@ computer che raggiunge la console. Legge soltanto.
   famiglia.
 - **Modalità apprendimento**: il log mostra la voce premuta in ogni chiamata
   e se corrisponde.
+- Sensore **Routing problem**: si accende quando la voce premuta non si può
+  più leggere dal registro di sistema (per esempio dopo un aggiornamento di
+  Access), con una riserva facoltativa, `ring_when_unknown`, che squilla lo
+  stesso.
 - MQTT discovery per Home Assistant: `event` Doorbell (`device_class:
   doorbell`, usabile come `linked_doorbell_sensor` di HomeKit), `event` Call
-  result, `binary_sensor` Call active, sensore diagnostico per
-  l'apprendimento.
+  result, `binary_sensor` Call active, `binary_sensor` diagnostico Routing
+  problem, sensore diagnostico per l'apprendimento.
 - **Più porte per famiglia** (fino a 10): un `button` e una `lock` per
   ognuna. La serratura mostra *aperta* dopo l'apertura, di nuovo *chiusa*
   dopo qualche secondo, *bloccata* se la console ha rifiutato. Le entità
@@ -275,6 +282,7 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | `family.match.device_ids` | `[]` | Reagisce solo a questi citofoni |
 | `family.match.room_ids` / `door_guard_ids` | `[]` | Regole superate per le vecchie configurazioni (il `room_id` cambia a ogni chiamata) |
 | `family.match.ring_all` | `false` | Squilla a ogni chiamata (palazzo con una sola famiglia) |
+| `family.match.ring_when_unknown` | `false` | Squilla quando la voce di una chiamata con avviso non si può leggere (per esempio dopo un aggiornamento di Access): squillano tutte le famiglie invece di nessuna. Vedi i [limiti da conoscere](#limiti-da-conoscere) |
 | `mqtt.host` / `mqtt.port` | – / `1883` | Il broker della famiglia. Add-on: vuoto = broker di Home Assistant |
 | `mqtt.username` / `mqtt.password` | `""` | Credenziali del broker |
 | `mqtt.tls` / `mqtt.tls_insecure` | `false` | MQTT su TLS / salta la verifica TLS |
@@ -305,6 +313,7 @@ le stesse opzioni (le regole di riconoscimento stanno direttamente sotto
 | `<base>/call` | uscita, retained | `ON` / `OFF` |
 | `<base>/call_result` | uscita | `{"event_type":"answered_elsewhere\|unlocked\|rejected\|canceled\|timeout\|expired\|unknown","reason_code","request_id"}` |
 | `<base>/learn` | uscita, retained | Nome della voce e ID dell'ultima chiamata (solo modalità apprendimento) |
+| `<base>/routing` | uscita, retained | `{"problem":false,"reason":"","missed_in_a_row":0}`; `reason` = `entries_not_found` oppure `no_system_log_permission` |
 | `<base>/unlock/<porta>/set` | entrata | `PRESS` o `UNLOCK` apre; `LOCK` aggiorna solo lo stato; i messaggi retained sono ignorati e cancellati |
 | `<base>/unlock/<porta>/state` | uscita, retained | `LOCKED` / `UNLOCKED` / `JAMMED` |
 | `<base>/unlock/<porta>/result` | uscita | `{"ok":true,"door":"portone","time":…}` oppure `{"ok":false,"door":…,"error":…}` |
@@ -333,6 +342,30 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 
 ## Limiti da conoscere
 
+- **Il nome della voce nel registro di sistema non è un'API ufficiale.** Il
+  supporto Ubiquiti ha confermato (dicembre 2026) che il target directory di
+  `access.remotecall.request` è un dettaglio interno del registro, che può
+  cambiare formato e tempi, e che `access.remote_view` non porta la voce
+  (servirebbe una richiesta di nuova funzione). Se un aggiornamento di Access
+  lo cambia, le chiamate smettono di squillare nella casa giusta. Dalla
+  0.4.4:
+  - il sensore **Routing problem** si accende (e il log scrive `ROUTING
+    PROBLEM`) dopo 3 chiamate di fila di cui non si è potuta leggere la voce;
+    la prossima voce trovata lo spegne. In una simulazione di quattro tipi di
+    cambiamento del registro (3 e 20 famiglie) si è acceso al massimo 30 s
+    dopo la terza chiamata colpita, si è spento entro 4 s col registro di
+    nuovo normale, e non si è mai acceso in 12 prove con voci lente, perse e
+    illeggibili. Se Access rinominasse l'evento della chiamata stesso, solo
+    le chiamate con avviso potrebbero mostrare il problema;
+  - con `ring_when_unknown: true`, una chiamata **con avviso** di cui non si
+    legge la voce squilla lo stesso: squillano tutte le famiglie che l'hanno
+    attivato, invece di nessuna. Le prime squillano dopo i 15 s di ricerca;
+    quando il problema è noto squillano subito. Anche la prima chiamata dopo
+    la correzione fa squillare tutti, poi lo smistamento torna normale. Le
+    chiamate che fanno squillare solo gli Intercom Viewer non possono
+    squillare così (non mandano avvisi);
+  - disattiva gli aggiornamenti automatici di UniFi Access e aggiorna a mano
+    dopo aver letto le note di rilascio e le issue di questo progetto.
 - **Ritardo dello squillo**: il router squilla quando la voce premuta si
   può leggere dal registro di sistema. Su una G3 vera ci sono voluti circa
   3 s per quasi tutte le pressioni e circa 10 s per una, quindi il router la

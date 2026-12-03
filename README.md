@@ -23,14 +23,17 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.4.3. **Tested on a real G3 Intercom** with the add-on
+> **Status:** 0.4.4. **Tested on a real G3 Intercom** with the add-on
 > ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)):
 > routing by **directory entry name** (read from the Access system log)
 > rang only the pressed entry's family, a normal call rang exactly once, and
 > a call to an entry that rings **only Intercom Viewers** (no notification)
 > was found in the system log and rang about 3 s after the press. A stress
 > test (120 random calls, 3 families) found that two calls a moment apart
-> could swap families: fixed in 0.4.2 (120 out of 120 right). See
+> could swap families: fixed in 0.4.2 (120 out of 120 right). Ubiquiti
+> support confirmed that the entry name in the system log is not a
+> supported API and may change: since 0.4.4 a **Routing problem** sensor
+> tells you if an Access update breaks it. See
 > [Known limitations](#known-limitations) and the
 > [test checklist](docs/testing-checklist.md).
 
@@ -56,7 +59,7 @@ What we still want to know:
 
 ### Router add-on
 
-Install the add-on (0.4.3 or later), give it a token with **view:device**
+Install the add-on (0.4.4 or later), give it a token with **view:device**
 and **view:system_log**, and set `family.name` to the name of one directory
 entry. With `learn_mode: true` (the default) the log shows every call:
 
@@ -145,9 +148,13 @@ computer that reaches the console. It only reads.
   for single-family buildings.
 - **Learn mode**: the log shows the pressed entry of every call and whether
   it matches.
+- **Routing problem** sensor: turns on when the pressed entry can no longer
+  be read from the system log (e.g. after an Access update), with an
+  optional fallback, `ring_when_unknown`, that rings anyway.
 - Home Assistant MQTT discovery: `event` Doorbell (`device_class: doorbell`,
   usable as HomeKit `linked_doorbell_sensor`), `event` Call result,
-  `binary_sensor` Call active, diagnostic learn sensor.
+  `binary_sensor` Call active, diagnostic `binary_sensor` Routing problem,
+  diagnostic learn sensor.
 - **Several doors per family** (up to 10): one `button` and one `lock` each.
   The lock shows *unlocked* after opening, *locked* again after a few
   seconds, *jammed* if the console refused. Entities of removed doors are
@@ -238,6 +245,7 @@ the same options (match rules directly under `family`).
 | `family.match.device_ids` | `[]` | Only react to these intercom device IDs |
 | `family.match.room_ids` / `door_guard_ids` | `[]` | Obsolete rules for old configurations (`room_id` changes on every call) |
 | `family.match.ring_all` | `false` | Ring on every call (single-family building) |
+| `family.match.ring_when_unknown` | `false` | Ring when a notified call's entry cannot be read (e.g. after an Access update): every family rings instead of none. See [Known limitations](#known-limitations) |
 | `mqtt.host` / `mqtt.port` | – / `1883` | The family's broker. Add-on: empty = Home Assistant broker |
 | `mqtt.username` / `mqtt.password` | `""` | Broker credentials |
 | `mqtt.tls` / `mqtt.tls_insecure` | `false` | MQTT over TLS / skip its verification |
@@ -268,6 +276,7 @@ the same options (match rules directly under `family`).
 | `<base>/call` | out, retained | `ON` / `OFF` |
 | `<base>/call_result` | out | `{"event_type":"answered_elsewhere\|unlocked\|rejected\|canceled\|timeout\|expired\|unknown","reason_code","request_id"}` |
 | `<base>/learn` | out, retained | Entry name and IDs of the last call (learn mode only) |
+| `<base>/routing` | out, retained | `{"problem":false,"reason":"","missed_in_a_row":0}`; `reason` = `entries_not_found` or `no_system_log_permission` |
 | `<base>/unlock/<door>/set` | in | `PRESS` or `UNLOCK` opens; `LOCK` only refreshes the state; retained messages are ignored and cleared |
 | `<base>/unlock/<door>/state` | out, retained | `LOCKED` / `UNLOCKED` / `JAMMED` |
 | `<base>/unlock/<door>/result` | out | `{"ok":true,"door":"portone","time":…}` or `{"ok":false,"door":…,"error":…}` |
@@ -295,6 +304,28 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 
 ## Known limitations
 
+- **The entry name in the system log is not a supported API.** Ubiquiti
+  support confirmed (December 2026) that the directory target of
+  `access.remotecall.request` is an internal log detail whose format and
+  timing may change, and that `access.remote_view` does not carry the entry
+  (that would need a feature request). If an Access update changes it, calls stop
+  ringing in the right home. Since 0.4.4:
+  - the **Routing problem** sensor turns on (and the log shows `ROUTING
+    PROBLEM`) after 3 calls in a row whose entry could not be read; the
+    next entry found turns it off. In a simulation of four kinds of log
+    change (3 and 20 families) it turned on at most 30 s after the third
+    affected call, went off within 4 s once the log was back to normal, and
+    never turned on in 12 runs with slow, lost and unreadable log entries.
+    If Access renamed the call event itself, only notified calls could show
+    the problem;
+  - with `ring_when_unknown: true`, a **notified** call whose entry cannot be
+    read rings anyway: every family that enabled it rings, instead of none.
+    The first ones ring after the 15 s lookup; once the problem is known
+    they ring at once. The first call after a fix still rings everyone,
+    then routing is normal again. Calls that only ring Intercom Viewers
+    cannot be rung this way (they send no notification);
+  - turn off automatic updates of UniFi Access and update by hand after
+    checking the release notes and this project's issues.
 - **Ring delay**: the router rings once the pressed entry can be read from
   the system log. On a real G3 this took about 3 s for most presses and
   about 10 s for one, so the router keeps looking for about 15 s.

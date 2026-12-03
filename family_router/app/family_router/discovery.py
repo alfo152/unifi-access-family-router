@@ -10,6 +10,8 @@ Entities created in the family's own Home Assistant:
   Home Assistant HomeKit Bridge: HomeKit asks for authentication before a
   lock opens remotely)
 * ``sensor``        Last ring entry (diagnostic, only in learn mode)
+* ``binary_sensor`` Routing problem (diagnostic): on when the pressed
+  directory entry can no longer be read from the system log
 
 The Doorbell event entity only ever fires ``ring`` so it can be used as
 ``linked_doorbell_sensor`` by the Home Assistant HomeKit Bridge.
@@ -121,6 +123,20 @@ def discovery_messages(config: Config, topics: Topics) -> list[Publish]:
                 "icon": "mdi:school",
             }
             if config.learn_mode
+            else None,
+        ),
+        entity(
+            "binary_sensor",
+            "routing",
+            {
+                "name": "Routing problem",
+                "device_class": "problem",
+                "state_topic": topics.routing,
+                "value_template": "{{ 'ON' if value_json.problem else 'OFF' }}",
+                "json_attributes_topic": topics.routing,
+                "entity_category": "diagnostic",
+            }
+            if config.family.match.directory_names or config.learn_mode
             else None,
         ),
     ]

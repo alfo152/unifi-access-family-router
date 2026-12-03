@@ -13,7 +13,9 @@ configuration:
       Famiglia Rossi): it rings only when that entry is pressed.
       directory_names = only if the entry has another name (or there are
       several). Optional: device_ids (only these intercoms), ring_all
-      (single-family buildings only). room_ids is obsolete (it changes on
+      (single-family buildings only), ring_when_unknown (ring when the
+      pressed entry cannot be read, e.g. after an Access update: every
+      family rings instead of none). room_ids is obsolete (it changes on
       every call).
   mqtt:
     name: MQTT broker

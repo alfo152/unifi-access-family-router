@@ -32,6 +32,13 @@ Access → *Interface Designer* → scegli il G3 Intercom → *Directory*:
   ma per quella Access non manda nessun avviso: il router trova la
   chiamata nel registro di sistema, qualche secondo dopo rispetto alle
   chiamate che fanno squillare anche un telefono.
+- **consigliato:** metti nella voce della famiglia il suo Intercom Viewer
+  **e almeno un telefono con l'app UniFi Access**, che squillino **insieme**
+  (non uno dopo l'altro). Il Viewer squilla subito e il telefono fa mandare
+  ad Access il suo avviso, così l'Home Assistant e l'Apple Casa della
+  famiglia squillano insieme al Viewer. Solo le chiamate con avviso possono
+  squillare con `ring_when_unknown`, se un aggiornamento di Access dovesse
+  rompere lo smistamento.
 
 Così UniFi stesso fa squillare solo la famiglia giusta nelle app UniFi e
 sugli schermi. Questo progetto fa lo stesso per Apple Casa e Home Assistant:

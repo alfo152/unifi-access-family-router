@@ -87,8 +87,14 @@ def _obj(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def parse_call_entries(hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
-    """Extract the call entries that name a directory entry."""
+def parse_call_entries(
+    hits: Iterable[Mapping[str, Any]], unnamed: list[tuple[str, int]] | None = None
+) -> list[CallEntry]:
+    """Extract the call entries that name a directory entry.
+
+    Calls recorded without a directory entry are skipped; when ``unnamed`` is
+    given, their ``(log id, published ms)`` are appended to it.
+    """
 
     entries: list[CallEntry] = []
     for hit in hits:
@@ -127,6 +133,8 @@ def parse_call_entries(hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
                     if norm:
                         devices.add(norm)
         if not name:
+            if unnamed is not None:
+                unnamed.append((str(hit.get("_id") or f"{int(published)}|unnamed"), int(published)))
             continue
         log_id = str(hit.get("_id") or f"{int(published)}|{entry_id}|{name}")
         entries.append(
@@ -353,13 +361,36 @@ class MissedCallFinder:
         self._max_gap = max_gap
         self._last_read: float | None = None
         self._first_try: float | None = None
+        self._unnamed_seen: deque[str] = deque(maxlen=500)
+        self._unnamed_set: set[str] = set()
+        self._unnamed_new = 0
+
+    def take_unnamed(self) -> int:
+        """New calls recorded without a directory entry since the last call."""
+
+        count, self._unnamed_new = self._unnamed_new, 0
+        return count
+
+    def _note_unnamed(self, unnamed: list[tuple[str, int]], cutoff_ms: float | None) -> None:
+        for log_id, published_ms in unnamed:
+            if log_id in self._unnamed_set:
+                continue
+            if len(self._unnamed_seen) == self._unnamed_seen.maxlen:
+                self._unnamed_set.discard(self._unnamed_seen[0])
+            self._unnamed_seen.append(log_id)
+            self._unnamed_set.add(log_id)
+            if cutoff_ms is None or published_ms >= cutoff_ms:
+                self._unnamed_new += 1
 
     def offer(self, hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
         """Unclaimed calls among log entries pushed on the WebSocket."""
 
         if self._last_read is None:
             return []
-        return [e for e in parse_call_entries(hits) if not self._resolver.is_used(e.log_id)]
+        unnamed: list[tuple[str, int]] = []
+        entries = parse_call_entries(hits, unnamed)
+        self._note_unnamed(unnamed, None)
+        return [e for e in entries if not self._resolver.is_used(e.log_id)]
 
     async def scan(self) -> list[CallEntry]:
         """Read the recent log; return unclaimed calls, oldest first."""
@@ -395,8 +426,10 @@ class MissedCallFinder:
                 raise
             except Exception:  # noqa: BLE001 - keep what the first read gave
                 pass
-        entries = parse_call_entries(hits)
+        unnamed: list[tuple[str, int]] = []
+        entries = parse_call_entries(hits, unnamed)
         baseline = self._last_read is None or now - self._last_read > self._max_gap
+        cutoff: float | None = None
         if baseline:
             # Calls from before the router was reading (start-up, or a long
             # outage) are old: note them. A call made since the first attempt
@@ -407,6 +440,7 @@ class MissedCallFinder:
             for entry in entries:
                 if entry.published_ms < cutoff:
                     self._resolver.mark_used(entry.log_id)
+        self._note_unnamed(unnamed, cutoff)
         self._last_read = now
         fresh = [e for e in entries if not self._resolver.is_used(e.log_id)]
         return sorted(fresh, key=lambda e: e.published_ms)

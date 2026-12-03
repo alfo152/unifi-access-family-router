@@ -13,7 +13,10 @@ configuration:
       (per esempio Famiglia Rossi): squilla solo quando viene premuta quella
       voce. directory_names = solo se la voce ha un altro nome (o sono più
       di una). Facoltativi: device_ids (solo questi citofoni), ring_all (solo
-      edifici monofamiliari). room_ids è superato (cambia a ogni chiamata).
+      edifici monofamiliari), ring_when_unknown (squilla quando la voce
+      premuta non si può leggere, per esempio dopo un aggiornamento di
+      Access: squillano tutte le famiglie invece di nessuna). room_ids è
+      superato (cambia a ogni chiamata).
   mqtt:
     name: Broker MQTT
     description: >-

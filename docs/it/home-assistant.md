@@ -22,6 +22,7 @@ famiglia "Famiglia Rossi" e le porte `Portone` e `Cancello` di solito sono:
 | `button.intercom_famiglia_rossi_unlock_portone` | Apre il *Portone* (un pulsante per porta, solo con `unlock.enabled`) |
 | `lock.intercom_famiglia_rossi_portone` | La stessa porta come serratura: *chiusa*, *aperta* per `relock_seconds` dopo l'apertura, *bloccata* se la console ha rifiutato. Per Apple Casa |
 | `sensor.intercom_famiglia_rossi_last_ring_entry` | Solo in modalità apprendimento: l'ultima voce della rubrica premuta |
+| `binary_sensor.intercom_famiglia_rossi_routing_problem` | Acceso quando la voce premuta non si può più leggere dal registro di sistema (3 chiamate di fila), per esempio dopo un aggiornamento di Access. Attributi: `reason`, `missed_in_a_row` |
 
 Con la vecchia opzione a porta singola `unlock.door_id` le entità sono
 `button.intercom_famiglia_rossi_unlock` e `lock.intercom_famiglia_rossi_door`.
@@ -29,6 +30,24 @@ Le entità delle porte tolte dalla configurazione spariscono al successivo
 avvio del router.
 
 Controlla gli ID veri in *Impostazioni → Dispositivi e servizi → MQTT*.
+
+Ricevi una notifica sul telefono se lo smistamento smette di funzionare (il
+nome della voce nel registro di sistema non è un'API ufficiale di Ubiquiti,
+quindi un aggiornamento di Access può cambiarlo):
+
+```yaml
+automation:
+  - alias: "Citofono: problema di smistamento"
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.intercom_famiglia_rossi_routing_problem
+        to: "on"
+    actions:
+      - action: notify.mobile_app_il_mio_iphone
+        data:
+          title: "Citofono"
+          message: "Le chiamate potrebbero non squillare qui: controlla il log dell'add-on."
+```
 
 ## 3. Porte
 

@@ -329,6 +329,30 @@ class MissedCallFinderTests(unittest.IsolatedAsyncioTestCase):
         self.now += 300  # first read in 5 minutes: still not a fresh start
         self.assertEqual([e.log_id for e in await finder.scan()], ["v"])
 
+    async def test_calls_without_entry_are_counted_once(self) -> None:
+        """A call recorded without a directory entry (an Access update could
+        drop it) must show up in the routing health, once per call."""
+
+        def unnamed(log_id: str, published_s: float) -> dict[str, Any]:
+            data = hit("x", published_s, log_id=log_id)
+            data["_source"]["target"] = [t for t in data["_source"]["target"]
+                                         if t["type"] != "directory"]
+            return data
+
+        self.log.hits = [unnamed("old", NOW - 50)]
+        await self.finder.scan()
+        self.assertEqual(self.finder.take_unnamed(), 0)  # before start-up: not counted
+        self.log.hits += [unnamed("u1", NOW + 3), hit("Rossi", NOW + 4, log_id="named")]
+        self.now += 10
+        self.assertEqual([e.log_id for e in await self.finder.scan()], ["named"])
+        self.assertEqual(self.finder.take_unnamed(), 1)
+        self.assertEqual(self.finder.take_unnamed(), 0)
+        self.now += 10
+        await self.finder.scan()  # same entries again
+        self.assertEqual(self.finder.take_unnamed(), 0)
+        self.finder.offer([unnamed("u1", NOW + 3), unnamed("u2", NOW + 19)])
+        self.assertEqual(self.finder.take_unnamed(), 1)
+
     async def test_missing_permission(self) -> None:
         self.log.error = ApiError(403)
         with self.assertLogs("family_router.directory", level="ERROR") as logs:

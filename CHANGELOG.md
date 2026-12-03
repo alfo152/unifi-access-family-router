@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.4.4 - 2026-12-03
+
+### English
+
+Ubiquiti support confirmed that the directory entry in the Access system log
+(how the router knows which family was called) is an internal detail, not a
+supported API: an Access update may change it. This release makes sure you
+notice, and optionally never miss a call because of it.
+
+- **Routing problem sensor** (diagnostic, in every family's Home Assistant):
+  turns on after 3 calls in a row whose entry could not be read, including
+  calls the log records without an entry; the next entry found turns it off.
+  The log shows `ROUTING PROBLEM` once. It also shows a token without
+  `view:system_log`. MQTT: `<base>/routing` (retained JSON).
+- **New option `ring_when_unknown`** (off by default): a notified call whose
+  entry cannot be read rings anyway, so every family that enabled it rings
+  instead of none. Once the problem is known these calls ring at once
+  instead of after the 15 s lookup. If the entry turns up later in the log,
+  the same call does not ring twice.
+- **Simulation** (real router, virtual time, 3 and 20 families): four kinds
+  of log change were all detected, at most 30 s after the third affected
+  call; the sensor went off within 4 s once the log was normal again; no
+  false alarm in 12 runs with slow, lost and unreadable entries. The
+  891-scenario campaign gives the same results as 0.4.3.
+- Docs: known limitation, a notification automation for the sensor, the
+  advice to turn off automatic Access updates, and the recommended directory
+  setup: the Viewer and at least one phone with the UniFi Access app on each
+  entry, ringing together (Home Assistant and Apple Home then ring with the
+  Viewer).
+
+### Italiano
+
+Il supporto Ubiquiti ha confermato che la voce della rubrica nel registro di
+sistema di Access (il modo in cui il router sa quale famiglia è stata
+chiamata) è un dettaglio interno, non un'API ufficiale: un aggiornamento di
+Access può cambiarla. Questa versione fa in modo che te ne accorga e, se
+vuoi, che nessuna chiamata vada persa per questo.
+
+- **Sensore Routing problem** (diagnostico, nell'Home Assistant di ogni
+  famiglia): si accende dopo 3 chiamate di fila di cui non si è potuta
+  leggere la voce, comprese quelle che il registro scrive senza voce; la
+  prossima voce trovata lo spegne. Il log scrive `ROUTING PROBLEM` una volta.
+  Segnala anche un token senza `view:system_log`. MQTT: `<base>/routing`
+  (JSON retained).
+- **Nuova opzione `ring_when_unknown`** (spenta di base): una chiamata con
+  avviso di cui non si legge la voce squilla lo stesso, quindi squillano
+  tutte le famiglie che l'hanno attivata invece di nessuna. Quando il
+  problema è noto queste chiamate squillano subito invece che dopo i 15 s di
+  ricerca. Se la voce compare più tardi nel registro, la stessa chiamata non
+  squilla due volte.
+- **Simulazione** (router vero, tempo virtuale, 3 e 20 famiglie): quattro
+  tipi di cambiamento del registro tutti rilevati, al massimo 30 s dopo la
+  terza chiamata colpita; il sensore si è spento entro 4 s col registro di
+  nuovo normale; nessun falso allarme in 12 prove con voci lente, perse e
+  illeggibili. La campagna da 891 scenari dà gli stessi risultati della
+  0.4.3.
+- Documentazione: limite da conoscere, un'automazione di notifica per il
+  sensore, il consiglio di disattivare gli aggiornamenti automatici di
+  Access e la rubrica consigliata: in ogni voce il Viewer e almeno un
+  telefono con l'app UniFi Access, che squillano insieme (così Home
+  Assistant e Apple Casa squillano insieme al Viewer).
+
 ## 0.4.3 - 2026-12-03
 
 ### English

@@ -66,6 +66,9 @@ class MatchConfig:
     door_guard_ids: tuple[str, ...] = ()
     device_ids: tuple[str, ...] = ()
     ring_all: bool = False
+    #: ring anyway when a notified call's entry cannot be read from the system
+    #: log (e.g. after an Access update): a wrong ring instead of a missed one
+    ring_when_unknown: bool = False
 
     @property
     def is_empty(self) -> bool:
@@ -411,7 +414,14 @@ def parse_config(
         )
     # Match rules may be nested under "family.match" (YAML) or placed directly
     # under "family" (Home Assistant add-on options, one nesting level only).
-    keys = ("directory_names", "room_ids", "door_guard_ids", "device_ids", "ring_all")
+    keys = (
+        "directory_names",
+        "room_ids",
+        "door_guard_ids",
+        "device_ids",
+        "ring_all",
+        "ring_when_unknown",
+    )
     flat = {k: f[k] for k in keys if k in f}
     m = {**flat, **_section(f, "match")}
     match = MatchConfig(
@@ -420,6 +430,7 @@ def parse_config(
         door_guard_ids=_str_list(m, "door_guard_ids", "family.match"),
         device_ids=_str_list(m, "device_ids", "family.match"),
         ring_all=_bool(m, "ring_all", "family.match", False),
+        ring_when_unknown=_bool(m, "ring_when_unknown", "family.match", False),
     )
     directory_from_name = False
     if match.is_empty:

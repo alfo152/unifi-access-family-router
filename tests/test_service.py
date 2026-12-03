@@ -145,8 +145,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mqtt.will, Will("access_family_router/family_a/status", b"offline", 1, True))
         self.assertEqual(mqtt.published[0], ("access_family_router/family_a/status", "online", 1, True))
         discovery = [t for t in mqtt.topics() if t.startswith("homeassistant/")]
-        # doorbell, call result, call active, learn (removed), button, lock
-        self.assertEqual(len(discovery), 6)
+        # doorbell, call result, call active, learn (removed), routing
+        # (removed: no directory names), button, lock
+        self.assertEqual(len(discovery), 7)
         self.assertIn(("access_family_router/family_a/call", "OFF", 1, True), mqtt.published)
         self.assertIn(("access_family_router/family_a/unlock/state", "LOCKED", 1, True), mqtt.published)
         self.assertEqual(
@@ -349,13 +350,15 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await until(expired)
         await until(lambda: mqtt.published[-1] == ("access_family_router/family_a/call", "OFF", 1, True))
 
-    async def start_with_entries(self, resolve: Callable[..., Any]) -> Service:
+    async def start_with_entries(self, resolve: Callable[..., Any],
+                                 **match: Any) -> Service:
         """Family 'Famiglia A' with no rule: its entry name is the family name."""
 
         from family_router.directory import CallEntry
 
         class Resolver:
             calls: list[str] = []
+            used: list[str] = []
 
             async def resolve(self, ring: Any) -> CallEntry | None:
                 Resolver.calls.append(ring.request_id)
@@ -364,8 +367,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                     return None
                 return CallEntry(f"log-{ring.request_id}", 0, name, f"id-{name}", frozenset())
 
+            def mark_used(self, log_id: str) -> None:
+                Resolver.used.append(log_id)
+
+        Resolver.calls = []
         self.resolver_calls = Resolver.calls
-        cfg = make_config(family={"id": "family_a", "name": "Famiglia A", "match": {}})
+        cfg = make_config(family={"id": "family_a", "name": "Famiglia A", "match": match})
         service = Service(cfg, access=self.access, mqtt_factory=FakeMqtt, clock=self.clock,
                           expiry_interval=0.02, resolver=Resolver())  # type: ignore[arg-type]
         self.task = asyncio.create_task(service.run())
@@ -398,6 +405,97 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.access.emit(ring_message("WR-random-3", "mine"))
         await asyncio.sleep(0.05)
         self.assertEqual(len(self.resolver_calls), calls)
+
+    @staticmethod
+    def routing(mqtt: "FakeMqtt") -> list[dict[str, Any]]:
+        return [json.loads(p[1]) for p in mqtt.published if p[0] == f"{BASE}/routing"]
+
+    async def test_routing_problem_is_reported_and_clears(self) -> None:
+        """Ubiquiti: the directory entry in the log is not a supported API and
+        may change. Calls whose entry cannot be read must be noticed."""
+
+        async def resolve(ring: Any) -> str | None:
+            return "Famiglia B" if ring.request_id == "ok" else None
+
+        await self.start_with_entries(resolve)
+        mqtt = FakeMqtt.instances[0]
+        self.assertIn((f"{BASE}/routing", '{"missed_in_a_row":0,"problem":false,"reason":""}',
+                       1, True), mqtt.published)
+        for n in range(3):
+            await self.access.emit(ring_message("WR-x", f"lost-{n}"))
+        await until(lambda: len(self.resolver_calls) == 3)
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.routing(mqtt)), 1, "within the grace time: no problem yet")
+        with self.assertLogs("family_router.service", level="WARNING") as logs:
+            self.clock.now += 31
+            await until(lambda: self.routing(mqtt)[-1]["problem"])
+        self.assertIn("ROUTING PROBLEM", logs.output[0])
+        self.assertIn("ring_when_unknown", logs.output[0])
+        self.assertEqual(self.routing(mqtt)[-1]["reason"], "entries_not_found")
+        self.assertNotIn(f"{BASE}/ring", mqtt.topics(), "unknown calls do not ring by default")
+        # a reconnect republishes the current state
+        mqtt.drop()
+        await until(lambda: len(FakeMqtt.instances) == 2 and bool(self.routing(FakeMqtt.instances[1])))
+        self.assertTrue(self.routing(FakeMqtt.instances[1])[0]["problem"])
+        # an entry found (even another family's) clears it
+        mqtt = FakeMqtt.instances[1]
+        with self.assertLogs("family_router.service", level="INFO") as logs:
+            await self.access.emit(ring_message("WR-x", "ok"))
+            await until(lambda: not self.routing(mqtt)[-1]["problem"])
+        self.assertIn("Routing works again", "\n".join(logs.output))
+
+    async def test_ring_when_unknown(self) -> None:
+        import time as _time
+
+        from family_router.directory import CallEntry
+
+        gate = asyncio.Event()
+
+        async def resolve(ring: Any) -> str | None:
+            if ring.request_id == "slow":
+                await gate.wait()
+            return None
+
+        service = await self.start_with_entries(resolve, ring_when_unknown=True)
+        mqtt = FakeMqtt.instances[0]
+
+        def rings() -> list[str]:
+            return [json.loads(p[1])["request_id"] for p in mqtt.published if p[0] == f"{BASE}/ring"]
+
+        # 1. unknown entry: rings once the lookup gives up
+        for n in range(3):
+            await self.access.emit(ring_message("WR-x", f"lost-{n}"))
+        await until(lambda: len(rings()) == 3)
+        ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
+        self.assertFalse(ring["directory_name"])
+        # 2. three in a row: routing problem
+        with self.assertLogs("family_router.service", level="WARNING"):
+            self.clock.now += 31
+            await until(lambda: bool(self.routing(mqtt)) and self.routing(mqtt)[-1]["problem"])
+        # 3. now unknown calls ring at once, before the lookup is over
+        pressed = int(_time.time())
+        await self.access.emit(ring_message("WR-x", "slow", create_time=pressed))
+        await until(lambda: "slow" in rings())
+        self.assertFalse(gate.is_set())
+        self.assertEqual(service._pending, {})  # noqa: SLF001 - the call can end normally
+        await self.access.emit(end_message("slow", 107))
+        await until(lambda: any(p[0] == f"{BASE}/call_result" and '"slow"' in p[1]
+                                for p in mqtt.published))
+        gate.set()
+        await until(lambda: not service._checks)  # noqa: SLF001
+        self.assertEqual(rings().count("slow"), 1)
+        # 4. the same call found later in the log does not ring a second time ...
+        late = CallEntry("late", pressed * 1000 + 600, "Famiglia A", "id-a", frozenset())
+        with self.assertLogs("family_router.service", level="INFO") as logs:
+            async with service._scan_lock:  # noqa: SLF001
+                self.assertTrue(service._route_missed([late], "poll"))  # noqa: SLF001
+        self.assertIn("already rung", "\n".join(logs.output))
+        self.assertNotIn("log-late", rings())
+        # ... but another call of this family does
+        other = CallEntry("other", (pressed + 90) * 1000, "Famiglia A", "id-a", frozenset())
+        async with service._scan_lock:  # noqa: SLF001
+            service._route_missed([other], "poll")  # noqa: SLF001
+        await until(lambda: "log-other" in rings())
 
     async def test_call_ended_before_lookup_does_not_ring(self) -> None:
         release = asyncio.Event()
@@ -528,6 +626,26 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda: any(p[0] == f"{BASE}/ring" for p in mqtt.published))
         ring = json.loads([p for p in mqtt.published if p[0] == f"{BASE}/ring"][-1][1])
         self.assertEqual(ring["request_id"], "log-viewer-2")
+
+    async def test_calls_without_entry_in_the_log_raise_the_problem(self) -> None:
+        """Viewer-only calls have no notification: if the log stops naming
+        the entry, the calls themselves must show the problem."""
+
+        import time as _time
+
+        service, hits = await self.start_with_log()
+        mqtt = FakeMqtt.instances[0]
+        for n in range(3):
+            unnamed = self.log_hit("x", f"u{n}", published=_time.time())
+            unnamed["_source"]["target"] = unnamed["_source"]["target"][:3]
+            hits.append(unnamed)
+        with self.assertLogs("family_router.service", level="WARNING") as logs:
+            await service._scan_missed("poll")  # noqa: SLF001
+            await until(lambda: bool(self.routing(mqtt)) and self.routing(mqtt)[-1]["problem"])
+        self.assertIn("last 3 calls", logs.output[0])
+        hits.append(self.log_hit("Famiglia B", "named", published=_time.time()))
+        await service._scan_missed("poll")  # noqa: SLF001
+        await until(lambda: not self.routing(mqtt)[-1]["problem"])
 
     async def test_learn_mode_logs_doors(self) -> None:
         from family_router.config import parse_config

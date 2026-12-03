@@ -39,6 +39,11 @@ family:
     # EN: optional extra rules / IT: regole extra facoltative
     device_ids: []       # EN: only these intercoms / IT: solo questi citofoni
     ring_all: false      # EN: single-family building only / IT: solo palazzo con una famiglia
+    # EN: ring when the pressed entry cannot be read (e.g. after an Access update):
+    #     every family rings instead of none
+    # IT: squilla quando la voce premuta non si può leggere (es. dopo un aggiornamento
+    #     di Access): squillano tutte le famiglie invece di nessuna
+    ring_when_unknown: false
     # EN: obsolete: room_id changes on every call / IT: superato: room_id cambia a ogni chiamata
     room_ids: []
 

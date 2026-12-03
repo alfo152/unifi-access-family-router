@@ -42,6 +42,7 @@ controlla il permesso `view:system_log` del token e segnalalo in una issue.
 | 3 | Rispondi e apri dall'app UniFi | In HA *Call result* = `unlocked`, *Call active* spento |
 | 4 | Lascia squillare senza rispondere | *Call result* = `timeout` (o `expired` dopo `call_timeout_seconds`) |
 | 5 | Il visitatore annulla | *Call result* = `canceled` |
+| 6 | Chiama A con il Viewer di A e un telefono nella stessa voce, che squillano insieme | Viewer, app UniFi, HA e Apple Casa squillano più o meno insieme; il log del router mostra una chiamata normale (non *without a notification*) |
 
 ## Apple Casa
 
@@ -60,6 +61,7 @@ controlla il permesso `view:system_log` del token e segnalalo in una issue.
       router spiega l'errore.
 - [ ] La notifica sul telefono con *Apri* funziona anche fuori casa (app
       Companion).
+- [ ] *Routing problem* resta *spento* dopo le chiamate di prova.
 
 ## Resistenza ai guasti
 

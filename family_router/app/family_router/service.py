@@ -23,6 +23,7 @@ from .config import Config, DoorConfig
 from .directory import DEFAULT_WAITS, CallEntry, DirectoryResolver, MissedCallFinder
 from .discovery import discovery_filter, discovery_messages
 from .events import CallEnded, CallHint, RingEvent, parse_message
+from .health import NOT_FOUND, RoutingHealth
 from .mqtt import Message, MqttClient, Will
 from .router import FamilyRouter, Publish
 
@@ -35,6 +36,10 @@ STALE_RING_SECONDS = 15.0
 UNLOCK_PAYLOADS = frozenset({"PRESS", "UNLOCK"})
 LOCK_PAYLOAD = "LOCK"
 _QUEUE_LIMIT = 500
+#: a call found in the log this close to a call rung by ``ring_when_unknown``
+#: is taken for that same call (seconds, console clock)
+_FALLBACK_SAME_CALL = 20.0
+_ISSUES_URL = "https://github.com/alfo152/unifi-access-family-router/issues"
 
 
 class AccessLike(Protocol):
@@ -138,6 +143,12 @@ class Service:
                 max_gap=max(60.0, max_gap),
             )
         self._finder = finder
+        self._health = RoutingHealth(clock) if resolver is not None else None
+        #: (router clock, press time on the console clock) of calls rung by
+        #: ``ring_when_unknown``: their entry, if found later, must not ring again
+        self._fallback_calls: deque[tuple[float, float]] = deque(maxlen=20)
+        #: lookups of calls already rung by ``ring_when_unknown``
+        self._checks: set["asyncio.Task[Any]"] = set()
         self._burst_waits = burst_waits
         self._burst_task: "asyncio.Task[None] | None" = None
         self._scan_lock = asyncio.Lock()
@@ -200,9 +211,9 @@ class Service:
             if self._finder is not None:
                 if event.kind == "log":
                     async with self._scan_lock:
-                        self._route_missed(
-                            self._finder.offer(event.entries), "access.logs.add"
-                        )
+                        entries = self._finder.offer(event.entries)
+                        self._note_unnamed()
+                        self._route_missed(entries, "access.logs.add")
                 else:
                     self._start_burst()
             return
@@ -224,6 +235,21 @@ class Service:
 
     async def _resolve_and_route(self, ring: RingEvent) -> None:
         assert self._resolver is not None
+        early = self._fallback_now()
+        task = asyncio.current_task()
+        if early:
+            # Entries cannot be read at the moment: ring at once instead of
+            # after the whole lookup. The lookup still runs, to notice when
+            # routing works again.
+            self._pending.pop(ring.request_id, None)
+            if task is not None:
+                self._checks.add(task)
+            _LOGGER.info(
+                "Ring %s: directory entries cannot be read at the moment, ringing at once "
+                "(ring_when_unknown)",
+                ring.request_id,
+            )
+            self._ring_unknown(ring)
         try:
             entry = await self._resolver.resolve(ring)
         except asyncio.CancelledError:
@@ -232,7 +258,14 @@ class Service:
             _LOGGER.exception("Error while looking up the pressed directory entry")
             entry = None
         finally:
-            self._pending.pop(ring.request_id, None)
+            if early:
+                if task is not None:
+                    self._checks.discard(task)
+            else:
+                self._pending.pop(ring.request_id, None)
+        self._note_lookup(entry)
+        if early:
+            return
         if entry is not None:
             ring = replace(ring, directory_name=entry.name, directory_id=entry.entry_id)
         if ring.request_id in self._ended_early:
@@ -243,7 +276,83 @@ class Service:
                 ring.directory_name or "?",
             )
             return
+        if entry is None and self.config.family.match.ring_when_unknown:
+            self._ring_unknown(ring)
+            return
         self._enqueue(self.router.handle(ring))
+
+    # ------------------------------------------------------ routing health
+
+    def _fallback_now(self) -> bool:
+        return (
+            self.config.family.match.ring_when_unknown
+            and self._health is not None
+            and self._health.problem
+        )
+
+    def _ring_unknown(self, ring: RingEvent) -> None:
+        """Route a call whose entry is unknown; remember it if it rings."""
+
+        messages = self.router.handle(ring)
+        if any(m.topic == self.topics.ring for m in messages):
+            created = ring.create_time or 0
+            anchor = created / 1000.0 if created > 10_000_000_000 else float(created)
+            if anchor < 1_500_000_000:
+                anchor = self._console_time()
+            self._fallback_calls.append((self._clock(), anchor))
+        self._enqueue(messages)
+
+    def _rung_by_fallback(self, entry: CallEntry) -> bool:
+        """True if ``entry`` is most likely a call ``ring_when_unknown`` already rang."""
+
+        now = self._clock()
+        while self._fallback_calls and now - self._fallback_calls[0][0] > 60:
+            self._fallback_calls.popleft()
+        pressed = entry.published_ms / 1000.0
+        for item in self._fallback_calls:
+            if abs(pressed - item[1]) <= _FALLBACK_SAME_CALL:
+                self._fallback_calls.remove(item)
+                return True
+        return False
+
+    def _note_lookup(self, entry: CallEntry | None) -> None:
+        if self._health is None:
+            return
+        if getattr(self._resolver, "permission_error", False):
+            changed = self._health.no_permission()
+        elif entry is not None:
+            changed = self._health.found()
+        else:
+            changed = self._health.not_found()
+        self._health_changed(changed)
+
+    def _note_unnamed(self) -> None:
+        """Count calls the system log recorded without a directory entry."""
+
+        take = getattr(self._finder, "take_unnamed", None)
+        if self._health is None or take is None:
+            return
+        for _ in range(take()):
+            self._health_changed(self._health.unnamed_call())
+
+    def _health_changed(self, changed: bool) -> None:
+        if not changed or self._health is None:
+            return
+        if self._health.reason == NOT_FOUND:
+            _LOGGER.warning(
+                "ROUTING PROBLEM: the directory entry of the last %d calls could not be read "
+                "from the Access system log. An Access update may have changed the log (this "
+                "detail is not a supported Ubiquiti API), so this family's calls may not "
+                "ring. %s",
+                self._health.missed,
+                "Unknown calls ring anyway (ring_when_unknown)."
+                if self.config.family.match.ring_when_unknown
+                else "Meanwhile 'ring_when_unknown' rings on every unknown call. Please report "
+                f"it: {_ISSUES_URL}",
+            )
+        elif not self._health.problem:
+            _LOGGER.info("Routing works again: directory entries are found in the system log")
+        self._enqueue([Publish(self.topics.routing, self._health.payload(), retain=True, qos=1)])
 
     def _console_time(self) -> float:
         """Now on the console's clock (log reads use it)."""
@@ -301,6 +410,19 @@ class Service:
                 found_by=found_by,
                 found_after=delay,
             )
+            if self._health is not None:
+                self._health_changed(self._health.found_in_log())
+            if (
+                self._fallback_calls
+                and self.router.matches(ring)[0]
+                and self._rung_by_fallback(entry)
+            ):
+                _LOGGER.info(
+                    "A call found in the system log %.1f s after the press was already rung "
+                    "(ring_when_unknown): not ringing it again",
+                    delay,
+                )
+                continue
             # no entry name at INFO: the call may be a neighbour's
             _LOGGER.info(
                 "A call came without a notification (an entry that rings only "
@@ -316,7 +438,9 @@ class Service:
     async def _scan_missed(self, found_by: str) -> bool:
         assert self._finder is not None
         async with self._scan_lock:
-            return self._route_missed(await self._finder.scan(), found_by)
+            entries = await self._finder.scan()
+            self._note_unnamed()  # missed calls first: a found entry then clears them
+            return self._route_missed(entries, found_by)
 
     def _start_burst(self) -> None:
         """A call may have just happened: read the log a few times soon."""
@@ -472,6 +596,8 @@ class Service:
         while True:
             await asyncio.sleep(self._expiry_interval)
             self._enqueue(self.router.expire())
+            if self._health is not None:
+                self._health_changed(self._health.tick())
 
     async def _publisher(self, client: MqttLike) -> None:
         while True:
@@ -498,6 +624,8 @@ class Service:
             await client.publish(message.topic, message.payload, message.qos, message.retain)
         for message in self.router.reset_messages():
             await client.publish(message.topic, message.payload, message.qos, message.retain)
+        if self._health is not None:
+            await client.publish(self.topics.routing, self._health.payload(), qos=1, retain=True)
         for door in self._doors.values():
             await client.publish(self.topics.door_state(door), "LOCKED", qos=1, retain=True)
         for topic in self._doors:
@@ -615,5 +743,6 @@ class Service:
         finally:
             burst = [self._burst_task] if self._burst_task is not None else []
             await _cancel_and_wait(
-                tasks + helpers + burst + list(self._pending.values()), timeout=10.0
+                tasks + helpers + burst + list(self._pending.values()) + list(self._checks),
+                timeout=10.0,
             )

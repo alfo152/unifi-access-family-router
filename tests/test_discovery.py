@@ -44,9 +44,22 @@ class DiscoveryTests(unittest.TestCase):
         # unlock disabled and not in learn mode -> those entities are removed
         self.assertIsNone(data[f"homeassistant/button/{node}/unlock/config"])
         self.assertIsNone(data[f"homeassistant/sensor/{node}/learn/config"])
+        # old room_id rule: no directory lookup, so no routing health
+        self.assertIsNone(data[f"homeassistant/binary_sensor/{node}/routing/config"])
 
         unique_ids = [p["unique_id"] for p in data.values() if p]
         self.assertEqual(len(unique_ids), len(set(unique_ids)))
+
+    def test_routing_problem_entity(self) -> None:
+        cfg = make_config(family={"name": "Famiglia A", "match": {}})
+        data = self.payloads(cfg)
+        routing = data["homeassistant/binary_sensor/access_family_router_family_a/routing/config"]
+        assert routing is not None
+        self.assertEqual(routing["device_class"], "problem")
+        self.assertEqual(routing["entity_category"], "diagnostic")
+        self.assertEqual(routing["state_topic"], "access_family_router/family_a/routing")
+        self.assertEqual(routing["json_attributes_topic"], routing["state_topic"])
+        self.assertIn("value_json.problem", routing["value_template"])
 
     def test_unlock_and_learn_entities(self) -> None:
         cfg = parse_config(

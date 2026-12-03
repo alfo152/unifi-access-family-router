@@ -29,6 +29,12 @@ Access → *Interface Designer* → select the G3 Intercom → *Directory*:
   **only Intercom Viewers** works too, but Access sends no notification for
   it: the router finds the call in the system log, a few seconds later than
   calls that also ring a phone.
+- **recommended:** put the family's Intercom Viewer **and at least one
+  phone with the UniFi Access app** on its entry, ringing **at the same
+  time** (not one after the other). The Viewer rings at once, and the
+  phone makes Access send its notification, so the family's Home Assistant
+  and Apple Home ring together with the Viewer. Only notified calls can be
+  rung by `ring_when_unknown` if an Access update ever breaks routing.
 
 UniFi itself then rings only the right family in the UniFi apps and on the
 viewers. This project does the same for Apple Home and Home Assistant: right

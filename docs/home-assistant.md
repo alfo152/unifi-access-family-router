@@ -23,6 +23,7 @@ typically:
 | `button.intercom_famiglia_rossi_unlock_portone` | Opens *Portone* (one button per door, only if `unlock.enabled`) |
 | `lock.intercom_famiglia_rossi_portone` | Same door as a lock: *locked*, *unlocked* for `relock_seconds` after opening, *jammed* if the console refused. For Apple Home |
 | `sensor.intercom_famiglia_rossi_last_ring_entry` | Learn mode only: the last pressed directory entry |
+| `binary_sensor.intercom_famiglia_rossi_routing_problem` | On when the pressed directory entry can no longer be read from the system log (3 calls in a row), e.g. after an Access update. Attributes: `reason`, `missed_in_a_row` |
 
 With the older single-door option `unlock.door_id` the entities are
 `button.intercom_famiglia_rossi_unlock` and `lock.intercom_famiglia_rossi_door`.
@@ -30,6 +31,24 @@ Entities of doors you remove from the configuration disappear at the next
 start of the router.
 
 Check the real IDs in *Settings → Devices & services → MQTT*.
+
+Get a phone notification if routing stops working (the entry name in the
+system log is not a supported Ubiquiti API, so an Access update may change
+it):
+
+```yaml
+automation:
+  - alias: "Intercom routing problem"
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.intercom_famiglia_rossi_routing_problem
+        to: "on"
+    actions:
+      - action: notify.mobile_app_my_iphone
+        data:
+          title: "Intercom"
+          message: "Calls may not ring here: check the family router add-on log."
+```
 
 ## 3. Doors
 

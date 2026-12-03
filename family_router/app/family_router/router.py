@@ -70,6 +70,8 @@ class Topics:
         self.call = f"{base}/call"
         self.result = f"{base}/call_result"
         self.learn = f"{base}/learn"
+        #: whether the pressed directory entry can be read (see health.py)
+        self.routing = f"{base}/routing"
         # topics of the single door configured with 'unlock.door_id'
         self.unlock_command = f"{base}/unlock/set"
         self.unlock_result = f"{base}/unlock/result"
@@ -147,6 +149,8 @@ class FamilyRouter:
         if common:
             return True, f"door_guard_id {sorted(common)[0]}"
         if self._names and not ring.directory_name:
+            if self._match.ring_when_unknown:
+                return True, "pressed entry unknown: ringing anyway (ring_when_unknown)"
             return False, "pressed entry unknown (not found in the system log)"
         if ring.directory_name:
             return False, f"entry '{ring.directory_name}' is another family's"

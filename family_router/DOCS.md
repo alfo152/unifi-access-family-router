@@ -61,6 +61,7 @@ many seconds after the press: if it is often `poll`, lower
 | `family.device_ids` | Optional: only calls from these intercoms |
 | `family.room_ids` / `family.door_guard_ids` | Obsolete rules, kept for old configurations |
 | `family.ring_all` | Ring on every call (single-family building only) |
+| `family.ring_when_unknown` | Ring when a call's entry cannot be read (e.g. after an Access update): every family rings instead of none (default off) |
 | `mqtt.*` | Leave `host` empty to use the Home Assistant broker |
 | `homebridge.enabled` / `camera_mac` / `topic_prefix` | Trigger the homebridge-unifi-protect doorbell |
 | `unlock.enabled` | One Unlock button and one lock per door |
@@ -75,7 +76,14 @@ many seconds after the press: if it is often `poll`, lower
 
 Device **Intercom - *family name***: *Doorbell* (event), *Call result*
 (event), *Call active* (binary sensor), per door a button and a lock (e.g.
-*Unlock Portone* and *Portone*), *Last ring entry* (learn mode).
+*Unlock Portone* and *Portone*), *Routing problem*, *Last ring entry* (learn
+mode).
+
+**Routing problem** turns on after 3 calls in a row whose directory entry
+could not be read from the Access system log. Ubiquiti confirmed this log
+detail is not a supported API: an Access update may change it. Turn off
+automatic Access updates, and if the sensor turns on, open an issue:
+<https://github.com/alfo152/unifi-access-family-router/issues>
 
 ## Apple Home
 
@@ -164,6 +172,7 @@ pressione: se è spesso `poll`, abbassa `log_poll_seconds`.
 | `family.device_ids` | Facoltativo: solo le chiamate da questi citofoni |
 | `family.room_ids` / `family.door_guard_ids` | Regole superate, tenute per le vecchie configurazioni |
 | `family.ring_all` | Squilla a ogni chiamata (solo palazzo con una famiglia) |
+| `family.ring_when_unknown` | Squilla quando la voce di una chiamata non si può leggere (per esempio dopo un aggiornamento di Access): squillano tutte le famiglie invece di nessuna (di base spento) |
 | `mqtt.*` | Lascia vuoto `host` per usare il broker di Home Assistant |
 | `homebridge.enabled` / `camera_mac` / `topic_prefix` | Fa squillare il campanello di homebridge-unifi-protect |
 | `unlock.enabled` | Un pulsante Apri e una serratura per porta |
@@ -179,7 +188,15 @@ pressione: se è spesso `poll`, abbassa `log_poll_seconds`.
 Dispositivo **Intercom - *nome famiglia***: *Doorbell* (evento campanello),
 *Call result* (evento esito), *Call active* (chiamata in corso), per ogni
 porta un pulsante e una serratura (per esempio *Unlock Portone* e
-*Portone*), *Last ring entry* (solo modalità apprendimento).
+*Portone*), *Routing problem*, *Last ring entry* (solo modalità
+apprendimento).
+
+**Routing problem** si accende dopo 3 chiamate di fila di cui non si è
+potuta leggere la voce dal registro di sistema di Access. Ubiquiti ha
+confermato che questo dettaglio del registro non è un'API ufficiale: un
+aggiornamento di Access può cambiarlo. Disattiva gli aggiornamenti
+automatici di Access e, se il sensore si accende, apri una issue:
+<https://github.com/alfo152/unifi-access-family-router/issues>
 
 ## Apple Casa
 

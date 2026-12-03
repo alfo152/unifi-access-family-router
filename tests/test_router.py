@@ -157,6 +157,24 @@ class RouterTests(unittest.TestCase):
                               clock=self.clock)
         self.assertTrue(router.handle(parse_message(ring_message("anything", "r1"))))
 
+    def test_ring_when_unknown(self) -> None:
+        cfg = make_config(family={"name": "Famiglia A", "match": {"ring_when_unknown": True,
+                                                                  "device_ids": ["e4388386be1d"]}})
+        router = FamilyRouter(cfg, clock=self.clock)
+        unknown = parse_message(ring_message("WR-x", "r1"))
+        assert isinstance(unknown, RingEvent)
+        matched, why = router.matches(unknown)
+        self.assertTrue(matched)
+        self.assertIn("ring_when_unknown", why)
+        # a known entry of another family still does not ring
+        self.assertFalse(router.matches(replace(unknown, directory_name="Famiglia B"))[0])
+        # nor a call on another intercom
+        self.assertFalse(router.matches(replace(unknown, device_id="other"))[0])
+        # off by default
+        router = FamilyRouter(make_config(family={"name": "Famiglia A", "match": {}}),
+                              clock=self.clock)
+        self.assertFalse(router.matches(unknown)[0])
+
     def test_homebridge_disabled(self) -> None:
         router = FamilyRouter(make_config(homebridge={"enabled": False, "camera_mac": ""}),
                               clock=self.clock)
