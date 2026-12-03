@@ -351,8 +351,9 @@ i topic sono `<base>/unlock/set`, `<base>/unlock/state` e
 - **Il nome della voce nel registro di sistema non è un'API ufficiale.** Il
   supporto Ubiquiti ha confermato (dicembre 2026) che il target directory di
   `access.remotecall.request` è un dettaglio interno del registro, che può
-  cambiare formato e tempi, e che `access.remote_view` non porta la voce
-  (servirebbe una richiesta di nuova funzione). Se un aggiornamento di Access
+  cambiare formato e tempi, e che `access.remote_view` non porta la voce.
+  Il supporto ha girato la richiesta al team di Access: **votala sulla
+  [UniFi Community](https://community.ui.com/questions/Feature-Request-UniFi-Access-notification-webhook-for-every-intercom-call-with-the-selected-directo/88fe86a9-9441-4f5d-8c42-e7a699e86129)**. Se un aggiornamento di Access
   lo cambia, le chiamate smettono di squillare nella casa giusta. Dalla
   0.4.4:
   - il sensore **Routing problem** si accende (e il log scrive `ROUTING

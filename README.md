@@ -312,8 +312,9 @@ topics are `<base>/unlock/set`, `<base>/unlock/state` and
 - **The entry name in the system log is not a supported API.** Ubiquiti
   support confirmed (December 2026) that the directory target of
   `access.remotecall.request` is an internal log detail whose format and
-  timing may change, and that `access.remote_view` does not carry the entry
-  (that would need a feature request). If an Access update changes it, calls stop
+  timing may change, and that `access.remote_view` does not carry the entry.
+  Support forwarded a feature request to the Access team: **please upvote it
+  on the [UniFi Community](https://community.ui.com/questions/Feature-Request-UniFi-Access-notification-webhook-for-every-intercom-call-with-the-selected-directo/88fe86a9-9441-4f5d-8c42-e7a699e86129)**. If an Access update changes it, calls stop
   ringing in the right home. Since 0.4.4:
   - the **Routing problem** sensor turns on (and the log shows `ROUTING
     PROBLEM`) after 3 calls in a row whose entry could not be read; the
