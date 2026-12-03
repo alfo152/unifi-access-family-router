@@ -56,6 +56,11 @@ What we still want to know:
   receivers): what found the call and after how long? The log line says,
   for example,
   `[no notification: found in the system log by thumbnail 3.0 s after the press]`.
+- **Alexa or Google Home user?** It should work through Home Assistant's own
+  Alexa / Google Assistant integration, with no change to the router: expose
+  the *Doorbell* event and the door *lock* entities, turn on doorbell
+  announcements in the Alexa app, and set the unlock PIN. **Not tested
+  yet**: tell us if the announcement plays and the door opens.
 
 ### Router add-on
 

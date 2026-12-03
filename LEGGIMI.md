@@ -59,6 +59,12 @@ Cosa vogliamo ancora sapere:
   telefono tra i destinatari): cosa ha trovato la chiamata e dopo quanto?
   La riga del log dice, per esempio,
   `[no notification: found in the system log by thumbnail 3.0 s after the press]`.
+- **Usi Alexa o Google Home?** Dovrebbe funzionare tramite l'integrazione
+  Alexa / Google Assistant di Home Assistant stesso, senza cambiare niente
+  nel router: rendi visibili l'evento *Doorbell* e le entità *lock* delle
+  porte, attiva gli annunci del campanello nell'app Alexa e imposta il PIN
+  per aprire. **Non ancora provato**: facci sapere se l'annuncio suona e la
+  porta si apre.
 
 ### Add-on del router
 
