@@ -110,8 +110,10 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         assert entry is not None
         self.assertEqual(entry.name, "Famiglia Rossi")
         since, until = log.windows[0]
-        self.assertLessEqual(since, NOW - 15)
-        self.assertGreaterEqual(until, NOW)
+        # a narrow read around the call: a busy log cannot push the entry off the page
+        self.assertLessEqual(since, NOW - 5)
+        self.assertGreaterEqual(until, NOW + 5)
+        self.assertLessEqual(until - since, 16)
 
     async def test_retries_until_the_entry_is_written(self) -> None:
         log = FakeLog()
@@ -173,21 +175,39 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         log.hits = [hit("Famiglia A", NOW + 0.2, log_id="a")]
         resolver = DirectoryResolver(log, waits=(0.1,) * 4, clock=lambda: NOW + 1.7,
                                      sleep=no_sleep)
-        resolver._waiting["r1"] = NOW + 0.5  # ring r1 (create_time NOW) still looking
+        resolver._waiting["r1"] = (NOW + 0.5, "")  # ring r1 (create_time NOW) still looking
         with self.assertLogs("family_router.directory", level="WARNING"):
             self.assertIsNone(await resolver.resolve(ring("r2", create_time=NOW + 1.7)))
         log.hits.append(hit("Famiglia B", NOW + 1.6, log_id="b"))
         entry = await resolver.resolve(ring("r2", create_time=NOW + 1.7))
         self.assertEqual(entry.name if entry else None, "Famiglia B")
 
-    async def test_entry_outside_the_tight_window_only_on_the_last_read(self) -> None:
+    async def test_two_intercoms_pressed_at_the_same_moment(self) -> None:
+        """Found by the 50-family campaign: two entrances pressed together must
+        not swap families while one entry is not in the log yet."""
+
+        other = "aa11bb22cc33"
+        log = FakeLog()
+        log.hits = [hit("Famiglia Gialli", NOW + 0.3, device=INTERCOM, log_id="old-g")]
+        resolver = DirectoryResolver(log, waits=(0.1,) * 3, clock=lambda: NOW + 30, sleep=no_sleep)
+        resolver.mark_used("old-g")  # this intercom was seen in the log before
+        await resolver.resolve(ring("r0", create_time=NOW - 30))  # learns the intercom ids
+        log.hits = [hit("Famiglia Verdi", NOW + 0.2, device=other, log_id="v")]
+        with self.assertLogs("family_router.directory", level="WARNING"):
+            self.assertIsNone(await resolver.resolve(ring("r1", device=INTERCOM)))
+        log.hits.append(hit("Famiglia Rossi", NOW + 0.4, device=INTERCOM, log_id="r"))
+        entry = await resolver.resolve(ring("r1", device=INTERCOM))
+        self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
+
+    async def test_entry_seconds_away_is_left_to_the_finder(self) -> None:
+        """Found by the campaign: an entry 3 s from the call may be another
+        call (a Viewer-only one): never take it; the finder routes it by name."""
+
         log = FakeLog()
         log.hits = [hit("Famiglia Rossi", NOW - 3)]
-        with self.assertLogs("family_router.directory", level="WARNING") as logs:
-            entry = await self.resolver(log).resolve(ring())
-        self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
-        self.assertEqual(log.calls, 5)  # not taken before the last read
-        self.assertIn("please report", logs.output[0])
+        with self.assertLogs("family_router.directory", level="WARNING"):
+            self.assertIsNone(await self.resolver(log).resolve(ring()))
+        self.assertTrue(all(until - since <= 16 for since, until in log.windows))  # narrow reads
 
     async def test_old_entries_are_ignored(self) -> None:
         log = FakeLog()
@@ -225,6 +245,15 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("family_router.directory", level="WARNING"):
             self.assertIsNone(await self.resolver(log).resolve(ring(create_time=NOW + 8)))
 
+    async def test_wrong_local_clock_still_matches_on_console_time(self) -> None:
+        """This computer's clock is 400 s off: create_time and the log agree."""
+
+        log = FakeLog()
+        log.hits = [hit("Famiglia Rossi", NOW + 0.3)]
+        resolver = DirectoryResolver(log, waits=(0.1,), clock=lambda: NOW + 400, sleep=no_sleep)
+        entry = await resolver.resolve(ring())
+        self.assertEqual(entry.name if entry else None, "Famiglia Rossi")
+
     async def test_far_clock_falls_back_to_local_time(self) -> None:
         log = FakeLog()
         log.hits = [hit("Famiglia Rossi", NOW)]
@@ -250,6 +279,28 @@ class MissedCallFinderTests(unittest.IsolatedAsyncioTestCase):
         found = await self.finder.scan()
         self.assertEqual([e.name for e in found], ["Viewer only"])
         self.assertEqual(found[0].intercom_id, INTERCOM)
+
+    async def test_failed_first_read_does_not_swallow_a_new_call(self) -> None:
+        """Found by the logic campaign: the first read fails (console busy at
+        start-up), a Viewer-only call happens, the next read must ring it."""
+
+        self.log.hits = [hit("Old call", NOW - 30, log_id="old")]
+        self.log.error = TimeoutError("busy")
+        self.assertEqual(await self.finder.scan(), [])
+        self.log.error = None
+        self.log.hits.append(hit("Viewer only", NOW + 4, log_id="new"))
+        self.now += 10
+        self.assertEqual([e.name for e in await self.finder.scan()], ["Viewer only"])
+
+    async def test_after_a_long_outage_only_recent_calls_ring(self) -> None:
+        await self.finder.scan()
+        self.log.error = ConnectionError("down")
+        self.now += 50
+        await self.finder.scan()
+        self.log.error = None
+        self.now += 50  # 100 s without a read (more than max_gap)
+        self.log.hits = [hit("Long ago", NOW + 40, log_id="old"), hit("Just now", NOW + 90, log_id="new")]
+        self.assertEqual([e.name for e in await self.finder.scan()], ["Just now"])
 
     async def test_claimed_calls_are_skipped(self) -> None:
         await self.finder.scan()

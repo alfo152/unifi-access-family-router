@@ -110,6 +110,9 @@ class Service:
         self.topics = self.router.topics
         self._clock = clock
         self._wall_clock = wall_clock
+        #: console clock - this computer's clock, learnt from notifications
+        #: (0 unless the two differ by more than 30 s)
+        self._console_offset = 0.0
         self._expiry_interval = expiry_interval
         self._mqtt_initial_backoff = mqtt_initial_backoff
         self._mqtt_max_backoff = mqtt_max_backoff
@@ -129,7 +132,10 @@ class Service:
             # the 2-minute read window alone keeps old calls from ringing.
             max_gap = poll + 30.0 if poll > 0 else float("inf")
             finder = MissedCallFinder(
-                access, resolver, max_gap=max(60.0, max_gap)  # type: ignore[arg-type]
+                access,  # type: ignore[arg-type]
+                resolver,
+                clock=self._console_time,
+                max_gap=max(60.0, max_gap),
             )
         self._finder = finder
         self._burst_waits = burst_waits
@@ -200,6 +206,8 @@ class Service:
                 else:
                     self._start_burst()
             return
+        if isinstance(event, RingEvent) and event.create_time:
+            self._learn_console_clock(event.create_time)
         if isinstance(event, RingEvent) and self._resolver is not None:
             if event.request_id not in self._pending and not self.router.has_seen(
                 event.request_id
@@ -237,6 +245,26 @@ class Service:
             return
         self._enqueue(self.router.handle(ring))
 
+    def _console_time(self) -> float:
+        """Now on the console's clock (log reads use it)."""
+
+        return self._wall_clock() + self._console_offset
+
+    def _learn_console_clock(self, create_time: int) -> None:
+        seconds = create_time / 1000.0 if create_time > 10_000_000_000 else float(create_time)
+        if seconds < 1_500_000_000:
+            return
+        diff = seconds - self._wall_clock()
+        offset = round(diff) if abs(diff) > 30 else 0.0
+        if abs(offset - self._console_offset) > 5:  # create_time has 1 s steps
+            if offset:
+                _LOGGER.warning(
+                    "The console clock is %+.0f s from this computer's: reading the system "
+                    "log on the console's time (check NTP on both)",
+                    offset,
+                )
+            self._console_offset = offset
+
     # ------------------------------------------ calls without notification
 
     def _route_missed(self, entries: list[CallEntry], found_by: str) -> bool:
@@ -254,7 +282,7 @@ class Service:
             # or that entry could be taken for a call without notification.
             return False
         assert self._resolver is not None
-        now = self._wall_clock()
+        now = self._console_time()  # the log's published times use the console clock
         for entry in entries:
             self._resolver.mark_used(entry.log_id)
             # console and router clocks may differ a little: never negative
@@ -273,14 +301,15 @@ class Service:
                 found_by=found_by,
                 found_after=delay,
             )
+            # no entry name at INFO: the call may be a neighbour's
             _LOGGER.info(
-                "Call to entry '%s' came without a notification (an entry that rings "
-                "only Intercom Viewers?): found by %s %.1f s after the press, routing "
-                "it from the system log",
-                entry.name,
+                "A call came without a notification (an entry that rings only "
+                "Intercom Viewers?): found by %s %.1f s after the press, routing it "
+                "from the system log",
                 found_by,
                 delay,
             )
+            _LOGGER.debug("Call without notification: entry '%s'", entry.name)
             self._enqueue(self.router.handle(ring))
         return True
 

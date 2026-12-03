@@ -312,5 +312,15 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.mqtt.host, "mosquitto")
 
 
+class HostileValuesTests(unittest.TestCase):
+    def test_family_name_with_control_characters_is_refused(self) -> None:
+        """Found by the security campaign: a new line in the name could fake log lines."""
+
+        raw = {"access": {"host": "192.168.1.1", "token": "x"},
+               "family": {"name": "Famiglia A\nERROR fake", "id": "family_a"}, "mqtt": {"host": "broker"}}
+        with self.assertRaises(ConfigError):
+            parse_config(raw, env={})
+
+
 if __name__ == "__main__":
     unittest.main()

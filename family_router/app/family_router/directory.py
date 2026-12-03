@@ -55,6 +55,13 @@ def normalize_name(name: str) -> str:
     return " ".join(str(name).split()).casefold()
 
 
+def _same_shape(a: str, b: str) -> bool:
+    """Two normalised ids of the same kind (e.g. both 12-hex-digit MACs)."""
+
+    hexdigits = set("0123456789abcdef")
+    return len(a) == len(b) and set(a) <= hexdigits and set(b) <= hexdigits
+
+
 def _norm_id(value: Any) -> str:
     return str(value or "").replace(":", "").replace("-", "").strip().lower()
 
@@ -167,7 +174,9 @@ class DirectoryResolver:
         self._sleep = sleep
         self._used: deque[str] = deque(maxlen=500)
         self._used_set: set[str] = set()
-        self._waiting: dict[str, float] = {}
+        self._waiting: dict[str, tuple[float, str]] = {}
+        self._intercoms_seen: set[str] = set()
+        self._same_ids = False
         self.permission_error = False
 
     def mark_used(self, log_id: str) -> None:
@@ -187,14 +196,32 @@ class DirectoryResolver:
         self, entries: list[CallEntry], ring: RingEvent, lower: float, upper: float, target: float
     ) -> CallEntry | None:
         lo, hi = lower * 1000, upper * 1000
+        for e in entries:
+            self._intercoms_seen.update(e.device_ids)
         fresh = [
             e
             for e in entries
             if e.log_id not in self._used_set and lo <= e.published_ms <= hi
         ]
-        # An entry that fits another ring still looking for its own entry
-        # better belongs to that ring: leave it (two calls a moment apart).
-        others = [t for rid, t in self._waiting.items() if rid != ring.request_id]
+        device = _norm_id(ring.device_id)
+        if device and (
+            device in self._intercoms_seen
+            or any(_same_shape(device, x) for e in entries for x in e.device_ids)
+        ):
+            self._same_ids = True  # notifications and log name intercoms alike
+        strict = bool(device) and self._same_ids
+        if strict:
+            # An entry from another intercom is another call (two entrances
+            # pressed at the same moment): never take it.
+            fresh = [e for e in fresh if device in e.device_ids or not e.device_ids]
+        # An entry that fits another ring (of the same intercom, once the ids
+        # are known to match), still looking for its own entry, belongs to
+        # that ring: leave it.
+        others = [
+            t
+            for rid, (t, dev) in self._waiting.items()
+            if rid != ring.request_id and (not strict or not dev or dev == device)
+        ]
         if others:
             fresh = [
                 e
@@ -206,7 +233,6 @@ class DirectoryResolver:
             ]
         if not fresh:
             return None
-        device = _norm_id(ring.device_id)
         if device:
             same_device = [e for e in fresh if device in e.device_ids]
             if same_device:
@@ -218,7 +244,7 @@ class DirectoryResolver:
 
         if self.permission_error:
             return None
-        self._waiting[ring.request_id] = 0.0
+        self._waiting[ring.request_id] = (0.0, _norm_id(ring.device_id))
         try:
             return await self._resolve(ring)
         finally:
@@ -227,22 +253,35 @@ class DirectoryResolver:
     async def _resolve(self, ring: RingEvent) -> CallEntry | None:
         started = self._clock()
         anchor = _epoch_seconds(ring.create_time)
-        if anchor is None or abs(anchor - started) > 300:
-            # no usable create_time (or another clock): wide window around now
+        if anchor is not None and anchor < 1_500_000_000:
+            anchor = None  # not a real date
+        if anchor is None:
+            # no usable create_time: wide window around now
             tight = wide = (started - 20.0, started + 20.0, started)
         else:
+            # create_time and the log share the console's clock: this works
+            # even when this computer's clock is wrong
             tight = (anchor - PRESS_BEFORE, anchor + PRESS_AFTER, anchor + 0.5)
             wide = (anchor - 5.0, anchor + 5.0, anchor)
+        # Clocks far apart: either this computer's clock or create_time is
+        # wrong. Look on the console clock first, then around local time.
+        local = (started - 20.0, started + 20.0, started)
+        far = anchor is not None and abs(anchor - started) > 300
         call_time = started if wide == tight else anchor
         assert call_time is not None
-        self._waiting[ring.request_id] = tight[2]
+        self._waiting[ring.request_id] = (tight[2], _norm_id(ring.device_id))
         attempts = len(self._waits) + 1
         for attempt in range(attempts):
             now = self._clock()
             try:
-                hits = await self._source.search_system_logs(
-                    int(min(tight[0], now) - 30), int(max(tight[1], now) + 30)
-                )
+                # A narrow read: on a busy log (badges, doors, other intercoms)
+                # a wide one could fill the page before the call's entry.
+                lo, hi = (wide[0] - 2, wide[1] + 2) if wide != tight else (
+                    min(tight[0], now) - 30, max(tight[1], now) + 30)
+                hits = await self._source.search_system_logs(int(lo), int(hi) + 1)
+                if far:
+                    hits = list(hits) + list(await self._source.search_system_logs(
+                        int(min(local[0], now) - 30), int(max(local[1], now) + 30)))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - logged, the ring falls back
@@ -259,29 +298,21 @@ class DirectoryResolver:
             else:
                 entries = parse_call_entries(hits)
                 entry = self._pick(entries, ring, *tight)
-                if entry is None and attempt == attempts - 1 and wide != tight:
-                    # last read: accept an entry a little further away in time
-                    entry = self._pick(entries, ring, *wide)
-                    if entry is not None:
-                        _LOGGER.warning(
-                            "Ring %s: entry '%s' found only %.1f s away from the call "
-                            "time: please report this (with this log line) so the time "
-                            "window can be adjusted",
-                            ring.request_id,
-                            entry.name,
-                            entry.published_ms / 1000.0 - call_time,
-                        )
+                if entry is None and far:
+                    entry = self._pick(entries, ring, *local)
                 if entry is not None:
                     self.mark_used(entry.log_id)
+                    # Every family's router looks up every call: the entry name
+                    # (maybe a neighbour's) only goes to the debug log.
                     _LOGGER.info(
-                        "Ring %s: entry '%s' found in the system log after %.1f s "
-                        "(%d read(s); pressed at %+.1f s from the call time)",
+                        "Ring %s: its directory entry was found in the system log after "
+                        "%.1f s (%d read(s); pressed at %+.1f s from the call time)",
                         ring.request_id,
-                        entry.name,
                         max(0.0, self._clock() - started),
                         attempt + 1,
                         entry.published_ms / 1000.0 - call_time,
                     )
+                    _LOGGER.debug("Ring %s: entry '%s'", ring.request_id, entry.name)
                     return entry
             if attempt < len(self._waits):
                 await self._sleep(self._waits[attempt])
@@ -321,6 +352,7 @@ class MissedCallFinder:
         self._window = window
         self._max_gap = max_gap
         self._last_read: float | None = None
+        self._first_try: float | None = None
 
     def offer(self, hits: Iterable[Mapping[str, Any]]) -> list[CallEntry]:
         """Unclaimed calls among log entries pushed on the WebSocket."""
@@ -335,6 +367,8 @@ class MissedCallFinder:
         if self._resolver.permission_error:
             return []
         now = self._clock()
+        if self._first_try is None:
+            self._first_try = now
         try:
             hits = await self._source.search_system_logs(
                 int(now - self._window), int(now + 60), page_size=100
@@ -352,12 +386,27 @@ class MissedCallFinder:
             else:
                 _LOGGER.debug("Cannot read the Access system log: %s", exc)
             return []
+        if len(hits) >= 100:
+            # busy log: the page is full, make sure the newest calls are in
+            try:
+                hits = list(hits) + list(await self._source.search_system_logs(
+                    int(now - 40), int(now + 60), page_size=100))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - keep what the first read gave
+                pass
         entries = parse_call_entries(hits)
         baseline = self._last_read is None or now - self._last_read > self._max_gap
-        self._last_read = now
         if baseline:
+            # Calls from before the router was reading (start-up, or a long
+            # outage) are old: note them. A call made since the first attempt
+            # (start-up) or in the last 30 s still rings, so a failed first
+            # read does not swallow it.
+            since = self._first_try if self._last_read is None else self._last_read
+            cutoff = max(since, now - 30.0) * 1000
             for entry in entries:
-                self._resolver.mark_used(entry.log_id)
-            return []
+                if entry.published_ms < cutoff:
+                    self._resolver.mark_used(entry.log_id)
+        self._last_read = now
         fresh = [e for e in entries if not self._resolver.is_used(e.log_id)]
         return sorted(fresh, key=lambda e: e.published_ms)

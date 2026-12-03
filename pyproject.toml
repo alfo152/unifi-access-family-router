@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unifi-access-family-router"
-version = "0.4.2"
+version = "0.4.3"
 description = "Ring only the called family on a UniFi Access intercom (Home Assistant via MQTT, Apple Home via the HomeKit Bridge). / Squilla solo la famiglia chiamata sul citofono UniFi Access."
 readme = "README.md"
 license = { text = "MIT" }

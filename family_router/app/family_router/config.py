@@ -397,6 +397,8 @@ def parse_config(
     # family ---------------------------------------------------------------
     f = _section(raw, "family")
     name = _str(f, "name", "family")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ConfigError("'family.name' must not contain control characters (new lines, tabs...)")
     family_id = _str(f, "id", "family") or _slugify(name)
     if not name and family_id:
         name = family_id

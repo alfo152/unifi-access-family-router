@@ -23,7 +23,7 @@ Every family runs its **own copy**, with its own API token, its own MQTT
 broker, its own Homebridge and its own Home Assistant. Nothing is shared
 except the intercom and the UniFi console in the stairwell.
 
-> **Status:** 0.4.2. **Tested on a real G3 Intercom** with the add-on
+> **Status:** 0.4.3. **Tested on a real G3 Intercom** with the add-on
 > ([test by a G3 owner](https://github.com/imhotep/hass-unifi-access/issues/243)):
 > routing by **directory entry name** (read from the Access system log)
 > rang only the pressed entry's family, a normal call rang exactly once, and
@@ -56,7 +56,7 @@ What we still want to know:
 
 ### Router add-on
 
-Install the add-on (0.4.2 or later), give it a token with **view:device**
+Install the add-on (0.4.3 or later), give it a token with **view:device**
 and **view:system_log**, and set `family.name` to the name of one directory
 entry. With `learn_mode: true` (the default) the log shows every call:
 
@@ -255,7 +255,7 @@ the same options (match rules directly under `family`).
 | `learn_mode` | `false` | Log/publish the pressed entry of every call (add-on default: `true`) |
 | `call_timeout_seconds` | `60` | Close a call that never received an end event |
 | `log_poll_seconds` | `10` | Seconds between system log checks for calls without a notification (Viewer-only entries); `0` = off |
-| `log_level` | `info` | `debug`, `info`, `warning`, `error` |
+| `log_level` | `info` | `debug`, `info`, `warning`, `error`. `debug` lists every call in the building: don't post it publicly |
 
 ## MQTT topics
 

@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.4.3 - 2026-12-03
+
+### English
+
+Found by a test campaign on the real router code: 891 scenarios (3, 20 and
+50 families, up to 4 intercoms, from everyday use to absurd conditions),
+23,261 calls and 39,176 checks, plus 87 security and privacy checks.
+
+- **Two intercoms pressed at the same moment no longer swap families.** Once
+  the log is known to name intercoms like the notifications do, an entry from
+  another intercom is never taken.
+- **No more guessing:** a call no longer takes an entry a few seconds away
+  when its own is missing (it could be a neighbour's Viewer-only call). An
+  entry nobody claimed is still rung, by its own name, by the system log
+  check.
+- **Busy logs:** the lookup reads only the seconds around the call, so badge
+  and door events can no longer push the call's entry off the page; a full
+  page is read again for the last 40 s.
+- **Wrong clock on this computer:** calls are matched on the console's own
+  clock, and the system log check learns the difference from the
+  notifications (one warning: check NTP).
+- **A failed first read no longer hides a call:** after start-up or an
+  outage, calls made since the router started (or in the last 30 s) still
+  ring.
+- **Privacy:** every family's router looks up every call, so the normal log
+  no longer names other families' entries (they stay in the debug log only).
+  Do not post debug logs publicly: they list the building's calls.
+- **Configuration:** a family name with control characters (new lines) is
+  refused.
+
+### Italiano
+
+Trovati da una campagna di test sul codice vero del router: 891 scenari (3,
+20 e 50 famiglie, fino a 4 citofoni, dall'uso quotidiano a condizioni
+assurde), 23.261 chiamate e 39.176 controlli, più 87 controlli di sicurezza e
+privacy.
+
+- **Due citofoni premuti nello stesso istante non si scambiano più le
+  famiglie.** Appena si vede che il registro chiama i citofoni come le
+  notifiche, una voce di un altro citofono non viene mai presa.
+- **Niente più tentativi a indovinare:** una chiamata non prende più una voce
+  a qualche secondo di distanza quando la sua manca (potrebbe essere la
+  chiamata ai soli Viewer di un vicino). Una voce che nessuno ha preso
+  squilla comunque, col suo nome, grazie al controllo del registro.
+- **Registro molto pieno:** la ricerca legge solo i secondi attorno alla
+  chiamata, così badge e porte non possono più spingere la voce fuori dalla
+  pagina; una pagina piena viene riletta per gli ultimi 40 s.
+- **Orologio sbagliato su questo computer:** le chiamate si abbinano con
+  l'orologio della console, e il controllo del registro impara la differenza
+  dalle notifiche (un solo avviso: controlla l'NTP).
+- **Una prima lettura fallita non nasconde più una chiamata:** dopo l'avvio o
+  un'interruzione, le chiamate fatte da quando il router è partito (o negli
+  ultimi 30 s) squillano comunque.
+- **Privacy:** il router di ogni famiglia controlla tutte le chiamate, quindi
+  il log normale non scrive più i nomi delle voci delle altre famiglie
+  (restano solo nel log di debug). Non pubblicare i log di debug: elencano le
+  chiamate del palazzo.
+- **Configurazione:** un nome famiglia con caratteri di controllo (a capo)
+  viene rifiutato.
+
 ## 0.4.2 - 2026-12-02
 
 ### English

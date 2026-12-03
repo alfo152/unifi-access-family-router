@@ -568,6 +568,20 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mqtt.published[-1], ("access_family_router/family_a/status", "offline", 1, True))
         self.assertTrue(mqtt.disconnected)
 
+    async def test_console_clock_offset_is_learnt_from_notifications(self) -> None:
+        """Found by the logic campaign: with this computer's clock far off,
+        log reads for calls without notification used the wrong time."""
+
+        import time as _time
+
+        service = await self.start()
+        with self.assertLogs("family_router.service", level="WARNING") as logs:
+            service._learn_console_clock(int(_time.time()) + 400)  # noqa: SLF001
+        self.assertAlmostEqual(service._console_time() - _time.time(), 400, delta=2)  # noqa: SLF001
+        self.assertIn("check NTP", logs.output[0])
+        service._learn_console_clock(int(_time.time()) + 3)  # noqa: SLF001 - a few s: ignored
+        self.assertAlmostEqual(service._console_time() - _time.time(), 0, delta=1)  # noqa: SLF001
+
 
 if __name__ == "__main__":
     unittest.main()
