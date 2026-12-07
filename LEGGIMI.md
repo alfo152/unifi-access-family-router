@@ -21,6 +21,10 @@ fa squillare **solo quella famiglia**:
   della chiamata, un pulsante Apri e una serratura per ogni porta:
   *Portone*, *Cancello*, *Garage*…)
 
+![Animazione: con la solita configurazione HomeKit ogni chiamata fa squillare tutte le case; con il Family Router il visitatore chiama la Famiglia A e squillano solo l'Apple Casa e l'Home Assistant della Famiglia A, che poi apre la porta](docs/images/explainer.gif)
+
+*Animazione dimostrativa (in inglese), non una registrazione reale.*
+
 Ogni famiglia ha **la sua copia**: suo token API, suo broker MQTT, suo
 Homebridge, suo Home Assistant. In comune ci sono solo il citofono e la
 console UniFi nell'armadio delle scale.

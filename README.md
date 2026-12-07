@@ -2,7 +2,9 @@
 
 🇮🇹 [Leggi in italiano](LEGGIMI.md)
 
-![One G3 Intercom, three families: the visitor calls Family A, only Family A rings](docs/images/hero-en.png)
+![Animation: with the usual HomeKit setup every call rings every home; with the Family Router a visitor calls Family A and only Family A's Apple Home and Home Assistant ring, then Family A unlocks the door](docs/images/explainer.gif)
+
+*Illustrative animation, not a screen recording.*
 
 **One UniFi G3 Intercom, several families, each with its own Home Assistant
 and its own Apple Home: only the family the visitor called gets the ring.**
